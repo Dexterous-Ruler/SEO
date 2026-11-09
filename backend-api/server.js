@@ -3987,6 +3987,10 @@ const routes = {
         for (const fname of ['Title', 'Description', 'Primary Keyword', 'Jurisdiction', 'Language', 'Type of Article', briefField]) {
           if (fname && fieldNames.has(fname) && br[fname] != null && String(br[fname]).trim()) row[fname] = br[fname];
         }
+        if (fieldNames.has('Target Market') && br['Target Market']) {
+          const tm = airtable.fitChoice(br['Target Market'], (tbl.fields || []).find((f) => f.name === 'Target Market'));
+          if (tm) row['Target Market'] = tm;
+        }
         if (linkField && links && links[k]) row[linkField] = links[k];
         if (Object.keys(row).length) extras[k] = row;
       }
@@ -4066,7 +4070,9 @@ const routes = {
       for (const col of ['Jurisdiction', 'Language']) {
         if (!names.has(col)) { try { const c = await airtable.ensureField(pat, baseId, tbl.id, col, 'singleLineText'); if (c) names.add(c); } catch (e) {} }
       }
-      return (_awTarget = { tableId: tbl.id, tableName: tbl.name, briefField, fieldSet: names });
+      // Target Market is NOT created: only the writers that read it (GoodFor's) have the column.
+      const targetMarketField = (tbl.fields || []).find((f) => f.name === 'Target Market') || null;
+      return (_awTarget = { tableId: tbl.id, tableName: tbl.name, briefField, fieldSet: names, targetMarketField });
     }
     // Push rows into the Article Writer table, field-set-filtered (so a differing
     // schema can't 422) and de-duped (case-insensitive) by `dedupeField`.
@@ -4078,6 +4084,8 @@ const routes = {
       // column, field-filtering would strip it and every push would duplicate silently.
       let r = (rows || []).filter(Boolean).map((row) => ({ row, key: dedupeField ? String(row[dedupeField] || '').trim().toLowerCase() : '' }));
       if (aw.fieldSet) r = r.map(({ row, key }) => { const o = {}; for (const k of Object.keys(row)) if (aw.fieldSet.has(k)) o[k] = row[k]; return { row: o, key }; }).filter(({ row }) => Object.keys(row).length);
+      // Target Market must be one of the column's own options (never let typecast invent one).
+      for (const { row } of r) if (row['Target Market'] != null) { const tm = airtable.fitChoice(row['Target Market'], aw.targetMarketField); if (tm) row['Target Market'] = tm; else delete row['Target Market']; }
       // Map existing dedupeField value → recordId (paginated), so we can either skip
       // dupes or (upsert) PATCH them to backfill new fields like Content Brief.
       const existing = new Map();
@@ -4216,7 +4224,7 @@ const routes = {
           ].filter((l) => l !== '');
           const row = { Title: title, Keyword: q, 'Primary Keyword': q, Category: 'Blog',
             Description: `AI-visibility gap — AI answers this query without citing us${cited ? ` (cites ${cited})` : ''}. Answer it definitively and quotably.` };
-          if (market && market.country) { row.Jurisdiction = market.country; row.Language = market.language || 'English'; }
+          Object.assign(row, airtable.marketColumns(market));
           if (aw.briefField) row[aw.briefField] = lines.join('\n');
           return row;
         });

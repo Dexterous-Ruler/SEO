@@ -291,7 +291,7 @@ export function mapGapBriefs(gaps, briefField, category, market) {
     ].filter((l) => l !== '');
     const row = { Title: title, Keyword: kw, 'Primary Keyword': kw, Category: category || 'Blog' };
     { const toa = typeOfArticleFor(category); if (toa) row['Type of Article'] = toa; }
-    if (market && market.country) { row.Jurisdiction = market.country; row.Language = market.language || 'English'; }
+    Object.assign(row, marketColumns(market));
     const desc = [
       `Target keyword: ${kw}` + (g.volume ? ` (~${Number(g.volume).toLocaleString()} searches/mo)` : ''),
       g.competitor ? `gap vs ${g.competitor}` + (g.competitorPos ? ` (ranks #${g.competitorPos})` : '') : '',
@@ -402,6 +402,28 @@ export function canonicalChoice(value, choices) {
   const hit = choices.find((c) => key(c && c.name) === k);
   return hit ? hit.name : value;
 }
+// A value for a column that might be a single-select: one of its options (canonical match), or
+// null when none matches, so the caller DROPS it. Writes use typecast, which would otherwise
+// invent a new option, or fail the whole push when the token can't edit the schema. A text
+// column (no options) takes the value as-is. `field` = a listTables() field ({name,type,options}).
+export function fitChoice(value, field) {
+  if (value == null || String(value).trim() === '') return null;
+  const choices = field && Array.isArray(field.options) ? field.options : null;
+  if (!choices) return value;
+  const hit = canonicalChoice(value, choices);
+  return choices.some((c) => c && c.name === hit) ? hit : null;
+}
+// The market columns on every writer row. Jurisdiction + Language: go-legal.ai's writers read
+// these. Target Market: GoodFor's writers key language, spelling, units, regulators and store
+// links off it (one of the 50 options in market.js TARGET_MARKETS; marketFor() sets it).
+// Callers filter by the table's own fields, so a table without one of these columns just
+// doesn't get it.
+export function marketColumns(market) {
+  if (!market || !market.country) return {};
+  const cols = { Jurisdiction: market.country, Language: market.language || 'English' };
+  if (market.targetMarket) cols['Target Market'] = market.targetMarket;
+  return cols;
+}
 
 export function mapArticleBrief(cluster, brief, briefField, fieldSet, category, market) {
   const c = cluster || {};
@@ -425,8 +447,8 @@ export function mapArticleBrief(cluster, brief, briefField, fieldSet, category, 
     'Primary Keyword': c.primaryKeyword || keyword,
     Category: category || 'Blog',  // drives the n8n Category switch (Blog/Recipes/Ingredient Definitions)
   };
-  // Jurisdiction + language so the writer produces the article for the right market.
-  if (market && market.country) { row.Jurisdiction = market.country; row.Language = market.language || 'English'; }
+  // Jurisdiction + Language + Target Market so the writer produces the article for the right market.
+  Object.assign(row, marketColumns(market));
   // Content type in the field the go-legal.ai multilingual writer reads ("Type of Article").
   { const toa = typeOfArticleFor(category); if (toa) row['Type of Article'] = toa; }
   if (angle) row['Goal of Article'] = angle;

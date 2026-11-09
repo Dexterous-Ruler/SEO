@@ -99,7 +99,8 @@ export async function fetchFeed(url, { timeoutMs = 12000 } = {}) {
 // A keyword watch, optionally scoped to a domain (site:) or recency (when:7d).
 export function googleNewsRss(query, { region = 'GB', lang = 'en' } = {}) {
   const q = encodeURIComponent(String(query || '').trim());
-  const hl = `${lang}-${region}`;
+  // Chinese editions are hl=zh-TW&ceid=TW:zh-Hant (script in ceid, region in hl).
+  const hl = /^zh-/.test(lang) ? `zh-${region}` : `${lang}-${region}`;
   return `https://news.google.com/rss/search?q=${q}&hl=${hl}&gl=${region}&ceid=${region}:${lang}`;
 }
 
@@ -119,7 +120,8 @@ export function sourceToUrl(src, market) {
 // wants a 2-letter hl language). Defaults to English — most target markets we
 // support publish English content, and en is always a safe Google News locale.
 function googleLang(market) {
-  const L = { english: 'en', german: 'de', french: 'fr', spanish: 'es', italian: 'it', dutch: 'nl', portuguese: 'pt', swedish: 'sv', norwegian: 'no', danish: 'da', finnish: 'fi', polish: 'pl', turkish: 'tr', japanese: 'ja', arabic: 'ar' };
+  const L = { english: 'en', german: 'de', french: 'fr', spanish: 'es', italian: 'it', dutch: 'nl', portuguese: 'pt', swedish: 'sv', norwegian: 'no', danish: 'da', finnish: 'fi', polish: 'pl', turkish: 'tr', japanese: 'ja', arabic: 'ar',
+    greek: 'el', czech: 'cs', korean: 'ko', indonesian: 'id', thai: 'th', vietnamese: 'vi', 'chinese (simplified)': 'zh-Hans', 'chinese (traditional)': 'zh-Hant' };
   return L[String((market && market.language) || '').toLowerCase()] || 'en';
 }
 

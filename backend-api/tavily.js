@@ -38,6 +38,17 @@ async function post(url, body) {
   return data;
 }
 
+// Tavily only takes country names from ITS list (166, e.g. "united arab emirates"); any other
+// value is a 400 that loses the whole search. Three market labels aren't on it (checked Nov 2026
+// against docs.tavily.com and live): map two, and send NO country for Hong Kong (not covered)
+// instead of failing. Every other label is accepted as-is.
+const TAVILY_COUNTRY = { uae: 'united arab emirates', czechia: 'czech republic', 'hong kong': null };
+export function tavilyCountry(country) {
+  const k = String(country || '').trim().toLowerCase();
+  if (!k) return UK.countryName;
+  return Object.prototype.hasOwnProperty.call(TAVILY_COUNTRY, k) ? TAVILY_COUNTRY[k] : String(country).trim();
+}
+
 // Market-scoped search. topic 'news' + days for trending; 'general' otherwise.
 // `country` biases results to a country (a full country NAME, e.g. "India",
 // "United States"); defaults to the UK so unscoped callers are unchanged.
@@ -46,8 +57,9 @@ export async function search(query, { depth = 'advanced', maxResults = 8, topic 
   const body = {
     query, search_depth: depth, max_results: Math.min(maxResults, 20),
     topic, include_answer: includeAnswer, include_raw_content: false,
-    country: country || UK.countryName,            // bias results to the target market (default UK)
   };
+  const tc = tavilyCountry(country);               // bias results to the target market (default UK)
+  if (tc) body.country = tc;
   if (topic === 'news' && days) body.days = days;
   if (includeDomains && includeDomains.length) body.include_domains = includeDomains;
   if (excludeDomains && excludeDomains.length) body.exclude_domains = excludeDomains;

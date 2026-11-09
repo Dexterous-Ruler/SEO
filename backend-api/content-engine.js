@@ -26,7 +26,7 @@ dotenvConfig({ override: true });
 
 import { db } from './supabase.js';
 import { geoFor } from './prompts.js';
-import { marketFor } from './market.js';
+import { marketFor, targetMarketFor } from './market.js';
 import { findOpportunities } from './content-opportunities.js';
 import * as research from './research.js';
 import * as dfs from './dataforseo.js';
@@ -1378,7 +1378,7 @@ async function draftAnswerBlocks(siteId, n) {
 // on anything else — so only offer those there. Other sites: every top-bar market.
 const WRITER_JX_GO_LEGAL_AI = ['United Kingdom', 'United States', 'Canada', 'Australia', 'India', 'Philippines', 'UAE', 'Pakistan', 'Hong Kong', 'France', 'Germany', 'Spain', 'Sweden', 'Finland', 'Colombia', 'China'];
 export function jurisdictionOptionsFor(site) {
-  const all = dfs.COUNTRIES.map((c) => ({ db: c.db, label: c.label, language: c.language_name }));
+  const all = dfs.COUNTRIES.map((c) => ({ db: c.db, label: c.label, language: c.language_name, ...(c.note ? { note: c.note } : {}) }));
   const n = ((site && site.name) || '') + ' ' + ((site && site.url) || '');
   if (!/go-?legal\.ai/i.test(n)) return all;
   const want = new Set(WRITER_JX_GO_LEGAL_AI);
@@ -1397,7 +1397,10 @@ function marketsForLabels(labels, defaultMarket) {
   for (const l of list) {
     const key = l.toLowerCase(); if (seen.has(key)) continue; seen.add(key);
     const c = byLabel.get(key);
-    out.push(c ? marketFor(c.db) : { db: null, country: l, language: l === 'China' ? 'Chinese (Simplified)' : 'English', currency: '', geo: '', preferDomains: [], scope: '' });
+    if (c) { out.push(marketFor(c.db)); continue; }
+    const mk = { db: null, country: l, language: 'English', currency: '', geo: '', preferDomains: [], scope: '' };
+    mk.targetMarket = targetMarketFor(mk);   // "United Arab Emirates" → UAE (English); unknown → ''
+    out.push(mk);
   }
   return out;
 }
@@ -1488,6 +1491,8 @@ export async function autoDraft(siteId, { topN = 5, actionType, ids, category, j
   const markets = marketsForLabels(jurisdictions, market);
   // The table's own Category options — the value we write must be one of them exactly.
   const categoryChoices = ((tbl.fields || []).find((f) => f.name === 'Category') || {}).options;
+  // Same for Target Market (a single-select on GoodFor's table): never invent an option.
+  const targetMarketField = (tbl.fields || []).find((f) => f.name === 'Target Market');
   const planned = [];   // { id, row, keyword, jurisdiction, key: 'keyword|jurisdiction' }
   for (const it of items) {
     const cluster = oppToCluster(it);
@@ -1500,6 +1505,7 @@ export async function autoDraft(siteId, { topN = 5, actionType, ids, category, j
       const row = airtable.mapArticleBrief(cluster, brief, briefField, names, cat, mk);
       if (!row || !row.Keyword) continue;
       if (row.Category) row.Category = airtable.canonicalChoice(row.Category, categoryChoices);
+      if (row['Target Market'] != null) { const tm = airtable.fitChoice(row['Target Market'], targetMarketField); if (tm) row['Target Market'] = tm; else delete row['Target Market']; }
       if (extraFields) for (const [k, val] of Object.entries(extraFields)) if (names.has(k) && val != null && String(val).trim()) row[k] = val;
       const keyword = String(row.Keyword).trim().toLowerCase();
       planned.push({ id: it.id, row, keyword, jurisdiction: mk.country, key: keyword + '|' + String(mk.country || '').toLowerCase(), titleKey: String(row.Title || '').trim().toLowerCase() });

@@ -38,48 +38,75 @@ function authHeader() {
 // Per-site target market. Each site stores a `semrush_db` key (default 'uk');
 // callers pass it as `db`. We map it to a DataForSEO location/language. UK stays
 // the default so existing behaviour is unchanged when no country is chosen.
+//
+// `location_code` + `language_code` are what we SEND to DataForSEO (Labs and SERP both take
+// them). Names drift: Labs calls Turkey "Turkiye" and Norwegian "Norwegian (Bokmål)", so the
+// old name-based requests for those two markets were rejected. `language_name` is the language
+// the article is WRITTEN in (stamped on the Airtable row as Language), which is not always the
+// first language DataForSEO lists: UAE is written in English although Labs lists Arabic first.
+// Codes checked against GET /v3/dataforseo_labs/locations_and_languages (Nov 2026).
+// 48 countries = every country in the n8n writers' 50 Target Markets (Canada and Belgium each
+// have two language options there; see market.js TARGET_MARKETS).
 import { UK } from './uk.js';
 export const COUNTRIES = [
-  { db: 'uk', label: 'United Kingdom', location_name: 'United Kingdom',        language_name: 'English',    currency: 'GBP' },
-  { db: 'us', label: 'United States',  location_name: 'United States',          language_name: 'English',    currency: 'USD' },
-  { db: 'ca', label: 'Canada',         location_name: 'Canada',                 language_name: 'English',    currency: 'CAD' },
-  { db: 'au', label: 'Australia',      location_name: 'Australia',              language_name: 'English',    currency: 'AUD' },
-  { db: 'ie', label: 'Ireland',        location_name: 'Ireland',                language_name: 'English',    currency: 'EUR' },
-  { db: 'nz', label: 'New Zealand',    location_name: 'New Zealand',            language_name: 'English',    currency: 'NZD' },
-  { db: 'in', label: 'India',          location_name: 'India',                  language_name: 'English',    currency: 'INR' },
-  { db: 'ae', label: 'UAE',            location_name: 'United Arab Emirates',   language_name: 'English',    currency: 'AED' },
-  { db: 'za', label: 'South Africa',   location_name: 'South Africa',           language_name: 'English',    currency: 'ZAR' },
-  { db: 'sg', label: 'Singapore',      location_name: 'Singapore',              language_name: 'English',    currency: 'SGD' },
-  { db: 'de', label: 'Germany',        location_name: 'Germany',                language_name: 'German',     currency: 'EUR' },
-  { db: 'fr', label: 'France',         location_name: 'France',                 language_name: 'French',     currency: 'EUR' },
-  { db: 'es', label: 'Spain',          location_name: 'Spain',                  language_name: 'Spanish',    currency: 'EUR' },
-  { db: 'it', label: 'Italy',          location_name: 'Italy',                  language_name: 'Italian',    currency: 'EUR' },
-  { db: 'nl', label: 'Netherlands',    location_name: 'Netherlands',            language_name: 'Dutch',      currency: 'EUR' },
-  { db: 'se', label: 'Sweden',         location_name: 'Sweden',                 language_name: 'Swedish',    currency: 'SEK' },
-  { db: 'no', label: 'Norway',         location_name: 'Norway',                 language_name: 'Norwegian',  currency: 'NOK' },
-  { db: 'dk', label: 'Denmark',        location_name: 'Denmark',                language_name: 'Danish',     currency: 'DKK' },
-  { db: 'fi', label: 'Finland',        location_name: 'Finland',                language_name: 'Finnish',    currency: 'EUR' },
-  { db: 'pl', label: 'Poland',         location_name: 'Poland',                 language_name: 'Polish',     currency: 'PLN' },
-  { db: 'pt', label: 'Portugal',       location_name: 'Portugal',               language_name: 'Portuguese', currency: 'EUR' },
-  { db: 'ch', label: 'Switzerland',    location_name: 'Switzerland',            language_name: 'German',     currency: 'CHF' },
-  { db: 'at', label: 'Austria',        location_name: 'Austria',                language_name: 'German',     currency: 'EUR' },
-  { db: 'tr', label: 'Turkey',         location_name: 'Turkey',                 language_name: 'Turkish',    currency: 'TRY' },
-  { db: 'br', label: 'Brazil',         location_name: 'Brazil',                 language_name: 'Portuguese', currency: 'BRL' },
-  { db: 'mx', label: 'Mexico',         location_name: 'Mexico',                 language_name: 'Spanish',    currency: 'MXN' },
-  { db: 'co', label: 'Colombia',       location_name: 'Colombia',               language_name: 'Spanish',    currency: 'COP' },
-  { db: 'ar', label: 'Argentina',      location_name: 'Argentina',              language_name: 'Spanish',    currency: 'ARS' },
-  { db: 'jp', label: 'Japan',          location_name: 'Japan',                  language_name: 'Japanese',   currency: 'JPY' },
-  { db: 'hk', label: 'Hong Kong',      location_name: 'Hong Kong',              language_name: 'English',    currency: 'HKD' },
-  { db: 'my', label: 'Malaysia',       location_name: 'Malaysia',               language_name: 'English',    currency: 'MYR' },
-  { db: 'ph', label: 'Philippines',    location_name: 'Philippines',            language_name: 'English',    currency: 'PHP' },
-  { db: 'pk', label: 'Pakistan',       location_name: 'Pakistan',               language_name: 'English',    currency: 'PKR' },
-  { db: 'sa', label: 'Saudi Arabia',   location_name: 'Saudi Arabia',           language_name: 'Arabic',     currency: 'SAR' },
-  { db: 'ng', label: 'Nigeria',        location_name: 'Nigeria',                language_name: 'English',    currency: 'NGN' },
+  { db: 'uk', label: 'United Kingdom', location_name: 'United Kingdom',        language_name: 'English',    currency: 'GBP', location_code: 2826, language_code: 'en' },
+  { db: 'us', label: 'United States',  location_name: 'United States',          language_name: 'English',    currency: 'USD', location_code: 2840, language_code: 'en' },
+  { db: 'ca', label: 'Canada',         location_name: 'Canada',                 language_name: 'English',    currency: 'CAD', location_code: 2124, language_code: 'en' },
+  { db: 'au', label: 'Australia',      location_name: 'Australia',              language_name: 'English',    currency: 'AUD', location_code: 2036, language_code: 'en' },
+  { db: 'ie', label: 'Ireland',        location_name: 'Ireland',                language_name: 'English',    currency: 'EUR', location_code: 2372, language_code: 'en' },
+  { db: 'nz', label: 'New Zealand',    location_name: 'New Zealand',            language_name: 'English',    currency: 'NZD', location_code: 2554, language_code: 'en' },
+  { db: 'in', label: 'India',          location_name: 'India',                  language_name: 'English',    currency: 'INR', location_code: 2356, language_code: 'en' },
+  { db: 'ae', label: 'UAE',            location_name: 'United Arab Emirates',   language_name: 'English',    currency: 'AED', location_code: 2784, language_code: 'en' },
+  { db: 'za', label: 'South Africa',   location_name: 'South Africa',           language_name: 'English',    currency: 'ZAR', location_code: 2710, language_code: 'en' },
+  { db: 'sg', label: 'Singapore',      location_name: 'Singapore',              language_name: 'English',    currency: 'SGD', location_code: 2702, language_code: 'en' },
+  { db: 'de', label: 'Germany',        location_name: 'Germany',                language_name: 'German',     currency: 'EUR', location_code: 2276, language_code: 'de' },
+  { db: 'fr', label: 'France',         location_name: 'France',                 language_name: 'French',     currency: 'EUR', location_code: 2250, language_code: 'fr' },
+  { db: 'es', label: 'Spain',          location_name: 'Spain',                  language_name: 'Spanish',    currency: 'EUR', location_code: 2724, language_code: 'es' },
+  { db: 'it', label: 'Italy',          location_name: 'Italy',                  language_name: 'Italian',    currency: 'EUR', location_code: 2380, language_code: 'it' },
+  { db: 'nl', label: 'Netherlands',    location_name: 'Netherlands',            language_name: 'Dutch',      currency: 'EUR', location_code: 2528, language_code: 'nl' },
+  { db: 'se', label: 'Sweden',         location_name: 'Sweden',                 language_name: 'Swedish',    currency: 'SEK', location_code: 2752, language_code: 'sv' },
+  { db: 'no', label: 'Norway',         location_name: 'Norway',                 language_name: 'Norwegian',  currency: 'NOK', location_code: 2578, language_code: 'nb' },
+  { db: 'dk', label: 'Denmark',        location_name: 'Denmark',                language_name: 'Danish',     currency: 'DKK', location_code: 2208, language_code: 'da' },
+  { db: 'fi', label: 'Finland',        location_name: 'Finland',                language_name: 'Finnish',    currency: 'EUR', location_code: 2246, language_code: 'fi' },
+  { db: 'pl', label: 'Poland',         location_name: 'Poland',                 language_name: 'Polish',     currency: 'PLN', location_code: 2616, language_code: 'pl' },
+  { db: 'pt', label: 'Portugal',       location_name: 'Portugal',               language_name: 'Portuguese', currency: 'EUR', location_code: 2620, language_code: 'pt' },
+  { db: 'ch', label: 'Switzerland',    location_name: 'Switzerland',            language_name: 'German',     currency: 'CHF', location_code: 2756, language_code: 'de' },
+  { db: 'at', label: 'Austria',        location_name: 'Austria',                language_name: 'German',     currency: 'EUR', location_code: 2040, language_code: 'de' },
+  { db: 'tr', label: 'Turkey',         location_name: 'Turkiye',                language_name: 'Turkish',    currency: 'TRY', location_code: 2792, language_code: 'tr' },
+  { db: 'br', label: 'Brazil',         location_name: 'Brazil',                 language_name: 'Portuguese', currency: 'BRL', location_code: 2076, language_code: 'pt' },
+  { db: 'mx', label: 'Mexico',         location_name: 'Mexico',                 language_name: 'Spanish',    currency: 'MXN', location_code: 2484, language_code: 'es' },
+  { db: 'co', label: 'Colombia',       location_name: 'Colombia',               language_name: 'Spanish',    currency: 'COP', location_code: 2170, language_code: 'es' },
+  { db: 'ar', label: 'Argentina',      location_name: 'Argentina',              language_name: 'Spanish',    currency: 'ARS', location_code: 2032, language_code: 'es' },
+  { db: 'jp', label: 'Japan',          location_name: 'Japan',                  language_name: 'Japanese',   currency: 'JPY', location_code: 2392, language_code: 'ja' },
+  { db: 'hk', label: 'Hong Kong',      location_name: 'Hong Kong',              language_name: 'English',    currency: 'HKD', location_code: 2344, language_code: 'en' },
+  { db: 'my', label: 'Malaysia',       location_name: 'Malaysia',               language_name: 'English',    currency: 'MYR', location_code: 2458, language_code: 'en' },
+  { db: 'ph', label: 'Philippines',    location_name: 'Philippines',            language_name: 'English',    currency: 'PHP', location_code: 2608, language_code: 'en' },
+  { db: 'pk', label: 'Pakistan',       location_name: 'Pakistan',               language_name: 'English',    currency: 'PKR', location_code: 2586, language_code: 'en' },
+  { db: 'sa', label: 'Saudi Arabia',   location_name: 'Saudi Arabia',           language_name: 'Arabic',     currency: 'SAR', location_code: 2682, language_code: 'ar' },
+  { db: 'ng', label: 'Nigeria',        location_name: 'Nigeria',                language_name: 'English',    currency: 'NGN', location_code: 2566, language_code: 'en' },
+  // Nov 2026: the 13 countries the n8n writers' Target Markets added.
+  { db: 'be', label: 'Belgium',        location_name: 'Belgium',                language_name: 'Dutch',      currency: 'EUR', location_code: 2056, language_code: 'nl' },
+  { db: 'gr', label: 'Greece',         location_name: 'Greece',                 language_name: 'Greek',      currency: 'EUR', location_code: 2300, language_code: 'el' },
+  { db: 'cz', label: 'Czechia',        location_name: 'Czechia',                language_name: 'Czech',      currency: 'CZK', location_code: 2203, language_code: 'cs' },
+  { db: 'eg', label: 'Egypt',          location_name: 'Egypt',                  language_name: 'Arabic',     currency: 'EGP', location_code: 2818, language_code: 'ar' },
+  { db: 'kr', label: 'South Korea',    location_name: 'South Korea',            language_name: 'Korean',     currency: 'KRW', location_code: 2410, language_code: 'ko' },
+  { db: 'tw', label: 'Taiwan',         location_name: 'Taiwan',                 language_name: 'Chinese (Traditional)', currency: 'TWD', location_code: 2158, language_code: 'zh-TW' },
+  // Google (so DataForSEO) has no China data. The closest real Simplified-Chinese keyword data
+  // is Google Singapore in Chinese, so China research uses that, and the picker says so.
+  // language_name stays 'Chinese (Simplified)': go-legal.ai's writer expects exactly that.
+  { db: 'cn', label: 'China',          location_name: 'China',                  language_name: 'Chinese (Simplified)', currency: 'CNY', location_code: 2702, language_code: 'zh-CN',
+    note: 'Keyword data from Google Singapore, in Chinese (Google has no China data)' },
+  { db: 'id', label: 'Indonesia',      location_name: 'Indonesia',              language_name: 'Indonesian', currency: 'IDR', location_code: 2360, language_code: 'id' },
+  { db: 'th', label: 'Thailand',       location_name: 'Thailand',               language_name: 'Thai',       currency: 'THB', location_code: 2764, language_code: 'th' },
+  { db: 'vn', label: 'Vietnam',        location_name: 'Vietnam',                language_name: 'Vietnamese', currency: 'VND', location_code: 2704, language_code: 'vi' },
+  { db: 'cl', label: 'Chile',          location_name: 'Chile',                  language_name: 'Spanish',    currency: 'CLP', location_code: 2152, language_code: 'es' },
+  { db: 'ke', label: 'Kenya',          location_name: 'Kenya',                  language_name: 'English',    currency: 'KES', location_code: 2404, language_code: 'en' },
+  { db: 'gh', label: 'Ghana',          location_name: 'Ghana',                  language_name: 'English',    currency: 'GHS', location_code: 2288, language_code: 'en' },
 ];
 const COUNTRY_BY_DB = Object.fromEntries(COUNTRIES.map((c) => [c.db, c]));
 export function countryFor(db) { return COUNTRY_BY_DB[(db || 'uk').toLowerCase()] || COUNTRY_BY_DB.uk; }
 export function currencyFor(db) { return countryFor(db).currency; }
-const locale = (db) => { const c = countryFor(db); return { location_name: c.location_name, language_name: c.language_name }; };
+export const locale = (db) => { const c = countryFor(db); return { location_code: c.location_code, language_code: c.language_code }; };
 const cleanDomain = (d) => (d || '').replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
 
 // Low-level POST to a Labs endpoint. DataForSEO wraps results in tasks[].result[].

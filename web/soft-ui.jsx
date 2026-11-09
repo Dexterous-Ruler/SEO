@@ -570,7 +570,11 @@ function CountrySelect({ value, options, onChange, title }) {
                 style={{ textAlign: "left", padding: "8px 11px", borderRadius: 9, border: "none", cursor: "pointer", fontSize: 13, fontWeight: o.db === value ? 700 : 500, background: o.db === value ? "var(--t-50)" : "transparent", color: o.db === value ? "var(--t-700)" : "var(--ink)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}
                 onMouseEnter={(e) => { if (o.db !== value) e.currentTarget.style.background = "var(--bg)"; }}
                 onMouseLeave={(e) => { if (o.db !== value) e.currentTarget.style.background = "transparent"; }}>
-                <span>{o.label}</span>{o.db === value && <Icon name="check" size={13} sw={2.6} style={{ color: "var(--t-700)" }} />}
+                <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                  <span>{o.label}</span>
+                  {o.note && <span style={{ fontSize: 11, fontWeight: 500, color: "var(--muted)", lineHeight: 1.3, marginTop: 1 }}>{o.note}</span>}
+                </span>
+                {o.db === value && <Icon name="check" size={13} sw={2.6} style={{ color: "var(--t-700)" }} />}
               </button>
             ))}
             {!filtered.length && <div style={{ padding: "9px 11px", fontSize: 12.5, color: "var(--muted)" }}>No country matches “{q}”.</div>}
