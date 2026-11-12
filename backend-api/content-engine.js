@@ -285,7 +285,7 @@ export async function ingest(siteId, { db: region, includeTrending = true, inclu
   // -- B) TRENDING (research.trendingIntel) → source 'trending' ---------------
   if (includeTrending) {
     try {
-      const trend = await research.trendingIntel({ niche: (site.niche || ''), context: nicheCtx, db: region, now: Date.now() });
+      const trend = await research.trendingIntel({ niche: (site.niche || ''), context: nicheCtx, db: region, now: Date.now(), siteId: site.id });
       const ideas = (trend && Array.isArray(trend.ideas)) ? trend.ideas : [];
       sources.trending = { count: ideas.length };
       if (trend && trend.error && !ideas.length) sources.trending.error = trend.error;

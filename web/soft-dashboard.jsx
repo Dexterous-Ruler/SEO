@@ -1344,7 +1344,7 @@ function AdminScreen({ ctx }) {
             <Icon name="doc" size={16} style={{ color:"var(--t-700)", flexShrink:0 }} />
             <span style={{ fontSize:12.5, color:"var(--t-800)", lineHeight:1.5 }}>Editing the AI prompts for <b>{s.name}</b>. Each site has its own prompts — switch site (top bar) to edit another. Saving a prompt sets it for this site only.</span>
           </div>
-          <div style={{ fontSize:12, color:"var(--muted)" }}>{prompts.length} prompt(s) · {prompts.filter(p=>p.siteOverridden).length} with {s.name}'s own version, the rest shared with all sites · changes apply on the next AI call.{data.hiddenLegal>0 && <> {data.hiddenLegal} prompt(s) used only by the legal sites (court judgments, case-law briefs) aren't listed here, because {s.name} doesn't use those features.</>}</div>
+          <div style={{ fontSize:12, color:"var(--muted)" }}>{prompts.length} prompt(s) · {prompts.filter(p=>p.siteOverridden).length} with {s.name}'s own version{prompts.some(p=>!p.siteOverridden)?", the rest shared with all sites":""} · changes apply on the next AI call.{(data.hidden||[]).some(h=>h.why==="legal") && <> Not listed: {(data.hidden||[]).filter(h=>h.why==="legal").map(h=>h.label).join(" and ")}, which only the legal sites use.</>}{(data.hidden||[]).some(h=>h.why==="uk") && <> Also not listed: the {(data.hidden||[]).filter(h=>h.why==="uk").map(h=>h.label).join(", ")}, because {s.name} writes for many countries and research always uses each article's own country and language.</>}</div>
           {cats.map(cat=>(
             <div key={cat}>
               <div style={{ fontSize:11, fontWeight:700, letterSpacing:".06em", textTransform:"uppercase", color:"var(--t-700)", margin:"6px 2px 8px" }}>{cat}</div>

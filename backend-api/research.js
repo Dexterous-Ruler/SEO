@@ -66,11 +66,13 @@ function cacheSet(k, v, now) { CACHE.set(k, { v, t: now }); if (CACHE.size > 200
 
 // Core: gather UK web material on a topic from both engines. Returns
 // { summary, material, sources[], cost }.
-export async function gather(topic, { recency = 'month', excludeDomains, includeDomains, extraDomains, now = 0, ttlMs = 0, market, context } = {}) {
+// siteId: use that site's own version of the research prompt (Admin Panel → AI prompts), not
+// only the shared one. GoodFor's own versions are written for every market; the shared ones say UK.
+export async function gather(topic, { recency = 'month', excludeDomains, includeDomains, extraDomains, now = 0, ttlMs = 0, market, context, siteId } = {}) {
   const mk = market || marketFor('uk');
   const ctx = (context || '').toString().slice(0, 4500);   // site niche → keep research on-topic
   const extra = Array.isArray(extraDomains) ? extraDomains : [];
-  const cacheKey = `g:${mk.db}:${ctx.slice(0, 40)}:${topic}:${recency}:${extra.join(',')}`;   // cache per market+niche+source-bias
+  const cacheKey = `g:${siteId || ''}:${mk.db}:${ctx.slice(0, 40)}:${topic}:${recency}:${extra.join(',')}`;   // cache per site+market+niche+source-bias
   if (ttlMs && now) { const c = cacheGet(cacheKey, now, ttlMs); if (c) return c; }
 
   const out = { summary: '', material: '', sources: [], cost: 0, engines: {} };
@@ -85,7 +87,7 @@ export async function gather(topic, { recency = 'month', excludeDomains, include
   if (perplexity.hasKey()) {
     try {
       pp = await perplexity.ask({
-        system: withNiche(P('research.gather'), ctx),
+        system: withNiche(P('research.gather', siteId), ctx),
         user: `Topic: ${topic}\n\nGive the key current facts, recent changes, and the main questions ${mk.country} readers ask — for content planning.`,
         ...mt('research.gather', 'pro'), recency, domains: [...extra, ...(mk.preferDomains || [])].slice(0, 10), scope: mk.scope, geo: mk.geo,
       });
@@ -138,7 +140,7 @@ export async function contentBrief({ keyword, title = '', intent, siteName, nich
     recency: caseLaw ? 'year' : 'month',
     excludeDomains: excludeDomain ? [excludeDomain] : undefined,
     extraDomains: caseLaw ? LEGAL_DOMAINS : undefined,
-    now, ttlMs: 6 * 60 * 60 * 1000, market, context: geoFor(siteId),
+    now, ttlMs: 6 * 60 * 60 * 1000, market, context: geoFor(siteId), siteId,
   });
   if (!research.summary && !research.material) return { error: 'Research returned nothing for this keyword.', engines: research.engines };
 
@@ -189,7 +191,7 @@ export async function contentBrief({ keyword, title = '', intent, siteName, nich
 
   // Verify every cited case / statute / rule BEFORE the brief is allowed to push.
   if (verify && brief && !brief.error) {
-    try { out.verification = await verifyLegal({ brief, market, judgment: judgment ? { text: judgment, url: research.judgmentUrl || '' } : null }); }
+    try { out.verification = await verifyLegal({ brief, market, siteId, judgment: judgment ? { text: judgment, url: research.judgmentUrl || '' } : null }); }
     catch (e) { out.verification = { status: 'unchecked', error: String((e && e.message) || e), checks: [] }; }
     if (out.verification) {
       brief.verification = out.verification;
@@ -255,7 +257,7 @@ function groundedInJudgment(item, jText, jNorm) {
   return true;
 }
 
-export async function verifyLegal({ brief, market, judgment }) {
+export async function verifyLegal({ brief, market, judgment, siteId }) {
   const b = brief || {};
   const cites = Array.isArray(b.citations) ? b.citations : [];
   // Build the checklist: explicit citations + the case itself + any unsourced claims flagged.
@@ -285,9 +287,12 @@ export async function verifyLegal({ brief, market, judgment }) {
 
   const numbered = list.map((x, i) => `${i + 1}. [${x.type}] ${x.item}${x.proposition ? ` — claimed to establish: ${x.proposition}` : ''}`).join('\n');
   const pp = await perplexity.ask({
-    system: P('research.legalVerify'),
+    system: P('research.legalVerify', siteId),
     user: `Verify each of these ${market ? market.country + ' ' : ''}legal citations against authoritative sources and return the JSON verdicts:\n\n${numbered}`,
     model: 'pro', recency: 'year', domains: LEGAL_DOMAINS, temperature: 0.1, maxTokens: 1500,
+    // The brief's own jurisdiction, not the UK-only fallback. No "write in <language>" here:
+    // the verdicts are fixed English words the parser reads.
+    ...(market && market.country ? { scope: `JURISDICTION: ${market.country}. Check each citation against ${market.country}'s own law and official ${market.country} sources.`, geo: market.geo } : {}),
   });
   let parsed = null;
   try { const t = pp.answer || ''; const a = t.indexOf('{'); const z = t.lastIndexOf('}'); if (a >= 0 && z > a) parsed = JSON.parse(t.slice(a, z + 1)); } catch (e) { parsed = null; }
@@ -303,18 +308,18 @@ export async function verifyLegal({ brief, market, judgment }) {
 }
 
 // Current UK trending topics in a niche (news-weighted), with sources.
-export async function trendingIntel({ niche, context, db, now = 0 }) {
+export async function trendingIntel({ niche, context, db, now = 0, siteId } = {}) {
   if (!perplexity.hasKey() && !tavily.hasKey()) return { error: 'No research engine configured.' };
   const mk = marketFor(db);
   const ttl = 6 * 60 * 60 * 1000;
   const ctx = (context || '').toString().slice(0, 9000);   // the site's geo_context (identity + the SPECIFIC services it covers, which sit past the preamble)
-  const cacheKey = `trend:${mk.db}:${(ctx || niche).slice(0, 80)}`;
+  const cacheKey = `trend:${siteId || ''}:${mk.db}:${(ctx || niche).slice(0, 80)}`;
   if (now) { const c = cacheGet(cacheKey, now, ttl); if (c) return c; }
   const out = { niche, country: mk.country, ideas: [], topics: [], summary: '', sources: [], engines: {}, cost: 0 };
   if (perplexity.hasKey()) {
     try {
       const pp = await perplexity.ask({
-        system: (ctx ? `=== SITE CONTEXT (propose ideas strictly for THIS site's niche & audience) ===\n${ctx}\n\n` : '') + P('research.trending'),
+        system: (ctx ? `=== SITE CONTEXT (propose ideas strictly for THIS site's niche & audience) ===\n${ctx}\n\n` : '') + P('research.trending', siteId),
         user: `${ctx ? '' : `Niche: ${niche}. `}Propose 6-8 timely, niche-specific article ideas for this site's ${mk.country} audience for THIS week. Return ONLY the JSON array described above.`,
         ...mt('research.trending', 'fast'), recency: 'week', domains: mk.preferDomains, scope: mk.scope, geo: mk.geo, maxTokens: 2000,
       });
@@ -358,7 +363,7 @@ export async function citableFactsGrounded({ topic, niche, db, siteId, now = 0 }
   if (!perplexity.hasKey()) return { error: 'Perplexity not configured — needed for grounded facts.' };
   const mk = marketFor(db);
   const pp = await perplexity.ask({
-    system: withNiche(P('research.facts'), geoFor(siteId)),
+    system: withNiche(P('research.facts', siteId), geoFor(siteId)),
     user: `Topic: ${topic}${niche ? ` (niche: ${niche})` : ''}. List the current ${mk.country} facts most useful to cite in an article.`,
     ...mt('research.facts', 'pro'), recency: 'month', domains: mk.preferDomains, scope: mk.scope, geo: mk.geo, maxTokens: 900,
   });

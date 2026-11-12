@@ -2063,7 +2063,7 @@ const routes = {
     }
     const niche = body.niche || (site && site.stack && site.stack.type) || (site && site.name) || 'this site';
     if (!context && !niche) return { error: 'No niche to research.' };
-    try { return await research.trendingIntel({ niche, context, db: body.db || (site && site.semrush_db), now: Date.now() }); }
+    try { return await research.trendingIntel({ niche, context, db: body.db || (site && site.semrush_db), now: Date.now(), siteId: body.siteId || (site && site.id) || null }); }
     catch (e) { return { error: 'Trending analysis failed: ' + e.message }; }
   },
 
@@ -2072,12 +2072,14 @@ const routes = {
 
   // ── Prompt admin (editable system prompts, live via Supabase) ───────────
   // A non-legal site (GoodFor) doesn't list the legal-only prompts (court judgments, case-law
-  // briefs): those features never run there. `hiddenLegal` lets the screen say so.
+  // briefs), and — writing for many countries — not the UK-only fallback either: none of them
+  // ever runs there. `hidden` (label + why) lets the screen say what was left out.
   'POST /prompts-list': async (body) => {
     const siteId = body && body.siteId;
     const site = siteId ? await db.getSite(siteId).catch(() => null) : null;
-    const { prompts: list, hiddenLegal } = prompts.listFor(siteId, { legal: !site || isLegalSite(site) });
-    return { prompts: list, hiddenLegal, status: prompts.status() };
+    const legal = !site || isLegalSite(site);
+    const { prompts: list, hidden, hiddenLegal } = prompts.listFor(siteId, { legal, multiMarket: !legal });
+    return { prompts: list, hidden, hiddenLegal, status: prompts.status() };
   },
   'POST /prompt-save': async (body) => {
     if (!body.key || body.content == null) return { error: 'key and content required' };

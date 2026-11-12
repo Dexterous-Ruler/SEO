@@ -34,10 +34,11 @@ export function tempFor(key) { const c = CFG.get(key); return c && c.temperature
 // Register a prompt + its in-code default. Called at module load time.
 // meta.legalOnly: the prompt belongs to a feature only the legal sites use (court judgments,
 // case-law briefs), so a non-legal site's prompt screen (GoodFor) doesn't list it.
+// meta.ukOnly: a UK-only fallback; a site that writes for many countries (GoodFor) never uses it.
 export function register(key, meta, def) {
   REGISTRY.set(key, {
     key, category: meta.category || 'General', label: meta.label || key,
-    description: meta.description || '', default: def, legalOnly: !!meta.legalOnly,
+    description: meta.description || '', default: def, legalOnly: !!meta.legalOnly, ukOnly: !!meta.ukOnly,
   });
   return key;
 }
@@ -71,17 +72,19 @@ export function list(siteId) {
       model: modelFor(r.key), temperature: tempFor(r.key),
       defaultModel: DEFAULT_MODEL[r.key] || null, defaultTemperature: DEFAULT_TEMP[r.key] != null ? DEFAULT_TEMP[r.key] : null,
       overridden: (OVERRIDE.has(r.key) && OVERRIDE.get(r.key) !== r.default) || CFG.has(r.key),
-      legalOnly: !!r.legalOnly,
+      legalOnly: !!r.legalOnly, ukOnly: !!r.ukOnly,
     };
   }).sort((a, b) => a.category.localeCompare(b.category) || a.label.localeCompare(b.label));
 }
-// The prompt screen for one site: a non-legal site (legal:false) doesn't list the legal-only
-// prompts, because their features never run there. A site's own saved version of one is kept
-// visible so nothing that was edited disappears from view.
-export function listFor(siteId, { legal = true } = {}) {
+// The prompt screen for one site. A non-legal site (legal:false) doesn't list the legal-only
+// prompts; a site that writes for many countries (multiMarket:true) doesn't list the UK-only
+// fallback — neither ever runs there. A site's own saved version of one stays visible so
+// nothing that was edited disappears. `hidden` = what was left out, and why.
+export function listFor(siteId, { legal = true, multiMarket = false } = {}) {
   const all = list(siteId);
-  const prompts = legal ? all : all.filter((p) => !p.legalOnly || p.siteOverridden);
-  return { prompts, hiddenLegal: all.length - prompts.length };
+  const why = (p) => (p.siteOverridden ? null : (!legal && p.legalOnly) ? 'legal' : (multiMarket && p.ukOnly) ? 'uk' : null);
+  const hidden = all.filter((p) => why(p)).map((p) => ({ key: p.key, label: p.label, why: why(p) }));
+  return { prompts: all.filter((p) => !why(p)), hidden, hiddenLegal: hidden.filter((h) => h.why === 'legal').length };
 }
 
 // ---- Supabase I/O ----------------------------------------------------------
@@ -351,7 +354,7 @@ register('content.refresh', { category: 'Content Briefs & Research', label: 'Con
 - CALLS TO ACTION: direct readers to book a free consultation via the site's ONLINE BOOKING / calendar form, or to phone the firm. NEVER tell readers to email, and never output an email address as a call to action — if the current content has an "email us" CTA, replace it with the booking-form/phone CTA. Keep existing phone numbers. Use the exact booking URL / phone from the SITE CONTEXT when one is provided; otherwise say "book a free consultation using our online booking form" without inventing a link.
 - Output ONLY the complete updated article body as clean, valid HTML (<h2>, <h3>, <p>, <ul>/<li>, etc.) — no <html>/<head>/<body> wrapper, no markdown code fences, no preamble or commentary, and no "updated on" banner.`);
 
-register('research.ukScope', { category: 'Content Briefs & Research', label: 'UK-only scope clause', description: 'Appended to every research/LLM call to lock outputs to a UK audience.' },
+register('research.ukScope', { ukOnly: true, category: 'Content Briefs & Research', label: 'UK-only scope clause', description: 'Only used when a research call has no target country. Normally every research call uses the article’s own country instead.' },
 `STRICT UK SCOPE: Target a United Kingdom audience exclusively. Use UK English spelling (e.g. "organise", "centre", "£"). Reference only UK law, regulations, institutions, agencies, prices (in GBP) and sources. Ignore and exclude any US/EU/other-country information unless explicitly comparing to the UK. Prefer official UK sources (gov.uk and similar).`);
 
 register('research.gather', { category: 'Content Briefs & Research', label: 'Research grounding (Perplexity)', description: 'System prompt for the grounded current-state research summary.' },
