@@ -32,10 +32,12 @@ export function modelFor(key) { const c = CFG.get(key); return (c && c.model) ||
 export function tempFor(key) { const c = CFG.get(key); return c && c.temperature != null ? c.temperature : (DEFAULT_TEMP[key] != null ? DEFAULT_TEMP[key] : null); }
 
 // Register a prompt + its in-code default. Called at module load time.
+// meta.legalOnly: the prompt belongs to a feature only the legal sites use (court judgments,
+// case-law briefs), so a non-legal site's prompt screen (GoodFor) doesn't list it.
 export function register(key, meta, def) {
   REGISTRY.set(key, {
     key, category: meta.category || 'General', label: meta.label || key,
-    description: meta.description || '', default: def,
+    description: meta.description || '', default: def, legalOnly: !!meta.legalOnly,
   });
   return key;
 }
@@ -69,8 +71,17 @@ export function list(siteId) {
       model: modelFor(r.key), temperature: tempFor(r.key),
       defaultModel: DEFAULT_MODEL[r.key] || null, defaultTemperature: DEFAULT_TEMP[r.key] != null ? DEFAULT_TEMP[r.key] : null,
       overridden: (OVERRIDE.has(r.key) && OVERRIDE.get(r.key) !== r.default) || CFG.has(r.key),
+      legalOnly: !!r.legalOnly,
     };
   }).sort((a, b) => a.category.localeCompare(b.category) || a.label.localeCompare(b.label));
+}
+// The prompt screen for one site: a non-legal site (legal:false) doesn't list the legal-only
+// prompts, because their features never run there. A site's own saved version of one is kept
+// visible so nothing that was edited disappears from view.
+export function listFor(siteId, { legal = true } = {}) {
+  const all = list(siteId);
+  const prompts = legal ? all : all.filter((p) => !p.legalOnly || p.siteOverridden);
+  return { prompts, hiddenLegal: all.length - prompts.length };
 }
 
 // ---- Supabase I/O ----------------------------------------------------------
@@ -284,7 +295,7 @@ register('content.brief', { category: 'Content Briefs & Research', label: 'Conte
 - For YMYL (legal/medical/finance) be factual and neutral; never give advice as fact.
 - Output ONLY JSON: {"title":"...","metaDescription":"...","intent":"...","format":"...","angle":"one-line content angle","outline":[{"h2":"...","points":["..."]}],"keyFacts":[{"fact":"...","source":1}],"faqs":[{"q":"...","a":"..."}],"internalLinks":[{"anchor":"...","url":"..."}],"wordCount":1500}. 5-8 outline sections, 4-8 key facts, 4-8 FAQs. internalLinks only from the candidate list.`);
 
-register('judgments.relevance', { category: 'Content Briefs & Research', label: 'New court judgments — relevance score + summary', description: 'Triages each newly published judgment (Content Radar "Court judgments"): 0-10 relevance to the firm\'s clients/practice areas, a 2-sentence plain-English summary and a client-facing article title.' },
+register('judgments.relevance', { legalOnly: true, category: 'Content Briefs & Research', label: 'New court judgments — relevance score + summary', description: 'Triages each newly published judgment (Content Radar "Court judgments"): 0-10 relevance to the firm\'s clients/practice areas, a 2-sentence plain-English summary and a client-facing article title.' },
 `You triage NEWLY PUBLISHED court judgments for a UK law firm's blog. For EACH judgment, decide how useful it is as a blog topic for the firm's CLIENTS, given the firm's practice areas. You see the opening of each judgment (it usually states the parties, the issues and often the outcome).
 
 SCORE relevance 0-10:
@@ -301,7 +312,7 @@ For each judgment also give:
 Never invent parties, facts, amounts or outcomes. British English.
 Output ONLY JSON: {"results":[{"i":0,"relevance":7,"area":"Tax","summary":"...","articleTitle":"..."}]} with one entry per judgment, "i" = the judgment's [index].`);
 
-register('content.caseLawBrief', { category: 'Content Briefs & Research', label: 'Case-law brief (Background/Issues/Decision/Impact)', description: 'Structures a researched, judgment-based brief for a legal case: background, issues, decision, impact on stakeholders — with verified citations only.' },
+register('content.caseLawBrief', { legalOnly: true, category: 'Content Briefs & Research', label: 'Case-law brief (Background/Issues/Decision/Impact)', description: 'Structures a researched, judgment-based brief for a legal case: background, issues, decision, impact on stakeholders — with verified citations only.' },
 `You are a senior UK legal content editor briefing a writer on a COURT CASE. You are given WEB RESEARCH — ideally the judgment itself plus commentary. Produce a rigorous, judgment-based brief. RULES:
 - STRUCTURE the article around exactly these four sections, in this order: BACKGROUND (the facts and how the dispute arose), ISSUES (the legal questions the court had to decide), DECISION (what the court held and its reasoning), IMPACT ON STAKEHOLDERS (what it means in practice for each affected group — clients, businesses, professionals, the wider area of law). Add a short practical "what this means for you / next steps" only if the research supports it.
 - READ THE JUDGMENT. Base the Background, Issues and Decision on the actual judgment text in the research. Capture the case name, the NEUTRAL CITATION (e.g. [2023] UKSC 25), the court, the judgment date, and the judge(s) — only if they are present in the research.

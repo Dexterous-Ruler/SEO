@@ -2071,7 +2071,14 @@ const routes = {
   'POST /research-status': async () => research.status(),
 
   // ── Prompt admin (editable system prompts, live via Supabase) ───────────
-  'POST /prompts-list': async (body) => ({ prompts: prompts.list(body && body.siteId), status: prompts.status() }),
+  // A non-legal site (GoodFor) doesn't list the legal-only prompts (court judgments, case-law
+  // briefs): those features never run there. `hiddenLegal` lets the screen say so.
+  'POST /prompts-list': async (body) => {
+    const siteId = body && body.siteId;
+    const site = siteId ? await db.getSite(siteId).catch(() => null) : null;
+    const { prompts: list, hiddenLegal } = prompts.listFor(siteId, { legal: !site || isLegalSite(site) });
+    return { prompts: list, hiddenLegal, status: prompts.status() };
+  },
   'POST /prompt-save': async (body) => {
     if (!body.key || body.content == null) return { error: 'key and content required' };
     try { await prompts.save(body.key, body.content, { model: body.model, temperature: body.temperature, siteId: body.siteId || null }); return { ok: true, key: body.key, siteId: body.siteId || null }; }

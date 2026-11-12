@@ -1344,7 +1344,7 @@ function AdminScreen({ ctx }) {
             <Icon name="doc" size={16} style={{ color:"var(--t-700)", flexShrink:0 }} />
             <span style={{ fontSize:12.5, color:"var(--t-800)", lineHeight:1.5 }}>Editing the AI prompts for <b>{s.name}</b>. Each site has its own prompts — switch site (top bar) to edit another. Saving a prompt sets it for this site only.</span>
           </div>
-          <div style={{ fontSize:12, color:"var(--muted)" }}>{prompts.length} prompt(s) · {prompts.filter(p=>p.siteOverridden).length} customised for {s.name} · changes apply on the next AI call.</div>
+          <div style={{ fontSize:12, color:"var(--muted)" }}>{prompts.length} prompt(s) · {prompts.filter(p=>p.siteOverridden).length} with {s.name}'s own version, the rest shared with all sites · changes apply on the next AI call.{data.hiddenLegal>0 && <> {data.hiddenLegal} prompt(s) used only by the legal sites (court judgments, case-law briefs) aren't listed here, because {s.name} doesn't use those features.</>}</div>
           {cats.map(cat=>(
             <div key={cat}>
               <div style={{ fontSize:11, fontWeight:700, letterSpacing:".06em", textTransform:"uppercase", color:"var(--t-700)", margin:"6px 2px 8px" }}>{cat}</div>
@@ -1357,14 +1357,14 @@ function AdminScreen({ ctx }) {
                   <SoftCard key={p.key} hover={false}>
                     <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:8, flexWrap:"wrap" }}>
                       <div style={{ flex:1, minWidth:0 }}>
-                        <div style={{ fontSize:13.5, fontWeight:700, display:"flex", alignItems:"center", gap:8 }}>{p.label}{p.overridden&&<Chip tone="teal" size="sm">customised</Chip>}{dirty&&<Chip tone="gold" size="sm">unsaved</Chip>}</div>
+                        <div style={{ fontSize:13.5, fontWeight:700, display:"flex", alignItems:"center", gap:8 }}>{p.label}{p.siteOverridden?<Chip tone="teal" size="sm">{s.name}'s own version</Chip>:<Chip tone="gray" size="sm">shared with all sites</Chip>}{dirty&&<Chip tone="gold" size="sm">unsaved</Chip>}</div>
                         <div style={{ fontSize:11.5, color:"var(--muted)", marginTop:2 }}>{p.description} · <code style={{ fontSize:11 }}>{p.key}</code></div>
                       </div>
                       <div style={{ display:"flex", gap:7, flexWrap:"wrap" }}>
                         <NeoButton kind="soft" size="sm" icon="layers" onClick={()=>setDiffOpen(diffOpen===p.key?"":p.key)} disabled={!changedVsDefault}>Diff</NeoButton>
                         <NeoButton kind="soft" size="sm" icon="clock" onClick={()=>toggleHist(p)}>History</NeoButton>
                         <NeoButton kind="soft" size="sm" icon={testing===p.key?undefined:"sparkles"} disabled={testing===p.key} onClick={()=>runTest(p)}>{testing===p.key&&<Icon name="cog" size={14} className="audit-spin" />}{testing===p.key?"Testing…":"Test"}</NeoButton>
-                        {p.overridden && <NeoButton kind="soft" size="sm" icon="undo" disabled={saving===p.key} onClick={()=>reset(p)}>Reset</NeoButton>}
+                        {p.siteOverridden && <NeoButton kind="soft" size="sm" icon="undo" disabled={saving===p.key} onClick={()=>reset(p)} title={"Delete "+s.name+"'s own version and use the shared one"}>Reset</NeoButton>}
                         <NeoButton kind="primary" size="sm" icon={saving===p.key?undefined:"check"} disabled={saving===p.key||!dirty} onClick={()=>save(p)}>{saving===p.key&&<Icon name="cog" size={14} className="audit-spin" />}Save</NeoButton>
                       </div>
                     </div>
