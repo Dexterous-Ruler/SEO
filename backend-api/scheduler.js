@@ -23,6 +23,7 @@ import * as semrush from './dataforseo.js';
 import * as engine from './content-engine.js';
 import * as pushQueue from './push-queue.js';
 import * as uxcrawl from './ux-crawl.js';
+import * as writerFailures from './writer-failures.js';
 import { WordPressClient } from '../src/wp/client.js';
 
 const DAY = 86400000;
@@ -425,6 +426,13 @@ export function startScheduler() {
   setInterval(() => { heartbeat().catch(() => {}); }, 30 * 1000); // re-extend / fail over every 30s
   setTimeout(() => { tick().catch(() => {}); }, 25 * 1000);       // first sweep ~25s after boot (after first heartbeat)
   setInterval(() => { tick().catch(() => {}); }, 60 * 60 * 1000); // hourly thereafter
+  // Writer-failure watch (writer-failures.js): every 10 min, leader only — records on the
+  // Article Writer row why an n8n writer run failed, instead of leaving it on "Write Article".
+  if (process.env.WRITER_FAILWATCH !== 'off') {
+    const watch = () => { if (!IS_LEADER) return; writerFailures.sweep().then((r) => { const n = ((r && r.results) || []).filter((x) => x.wrote).length; if (n) console.log(`[writer-failures] updated ${n} Article Writer row(s)`); }).catch((e) => console.error('[writer-failures]', e && e.message)); };
+    setTimeout(watch, 90 * 1000);
+    setInterval(watch, 10 * 60 * 1000);
+  }
   console.log('[scheduler] automation enabled (cluster-safe leader lock) — auto-index, gsc-health, keyword-push, image-optimize, apply-css, backlink-watch');
 }
 

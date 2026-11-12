@@ -55,6 +55,7 @@ import * as imageOpt from './image-optimize.js';
 import * as prompts from './prompts.js';
 import * as perplexity from './perplexity.js';
 import * as n8n from './n8n.js';
+import * as writerFailures from './writer-failures.js';
 import * as uxcrawl from './ux-crawl.js';
 
 // Resolve n8n credentials for a request: PREFER the encrypted server-side config
@@ -347,7 +348,7 @@ function authOk(req) {
 // The dashboard's kill switch was per-tab React state — another tab (or the API)
 // happily kept writing. Now it's persisted (app_secrets) and enforced HERE, at the
 // dispatcher, for every route that can mutate WordPress/Airtable/n8n. 10s cache.
-const WRITE_ROUTE_RE = /^POST \/(apply-|rollback-|embed-video|remove-video-embed|fix-|normalize-video-embeds|strip-internal-labels|content-refresh|content-rewrite|content-restore|content-apply-elementor|airtable-sync|airtable-push|airtable-update-record|airtable-create-record|airtable-ensure-field|n8n-update-prompts|n8n-run|n8n-set-active|n8n-prompt-rollback|engine-autodraft|engine-sync-published|engine-clean-negatives|competitor-sitemap-poll|competitor-expand|competitor-brief(?!-status)|competitor-source-save|competitor-source-remove|push-queue-action|radar-source-save|radar-source-remove|radar-poll|radar-draft|media-optimize|page-optimize-images|cleanup-webp-dupes|publish-|arm-beacon|aeo-apply)/;
+const WRITE_ROUTE_RE = /^POST \/(apply-|rollback-|embed-video|remove-video-embed|fix-|normalize-video-embeds|strip-internal-labels|content-refresh|content-rewrite|content-restore|content-apply-elementor|airtable-sync|airtable-push|airtable-update-record|airtable-create-record|airtable-ensure-field|n8n-update-prompts|n8n-run|n8n-set-active|n8n-prompt-rollback|engine-autodraft|engine-sync-published|engine-clean-negatives|competitor-sitemap-poll|competitor-expand|competitor-brief(?!-status)|competitor-source-save|competitor-source-remove|push-queue-action|radar-source-save|radar-source-remove|radar-poll|radar-draft|media-optimize|page-optimize-images|cleanup-webp-dupes|publish-|arm-beacon|aeo-apply|writer-failures)/;
 let _kill = { v: false, exp: 0 };
 async function killSwitchOn() {
   if (Date.now() < _kill.exp) return _kill.v;
@@ -5307,6 +5308,15 @@ const routes = {
     if (!body.id) return { error: 'workflow id required' };
     return n8n.getExecutions(baseUrl, apiKey, body.id, { status: body.status });
   },
+  // Writer-failure watch on demand (the scheduler also runs it every 10 min): which failed n8n
+  // writer runs left an Article Writer row on "Write Article", and what it records on each.
+  // Report-only unless {apply:true}. {sinceId} re-checks older runs; {assumeWaiting} (report
+  // only) plans as if those rows were still waiting. See writer-failures.js.
+  'POST /writer-failures': async (body) => writerFailures.sweep({
+    dryRun: body.apply !== true,
+    sinceId: body.sinceId != null ? Number(body.sinceId) : null,
+    assumeWaiting: !!body.assumeWaiting,
+  }),
   // Activate / deactivate a workflow. Deliberately NOT a delete: retiring a duplicate or
   // wrong-base flow stops it answering its webhook immediately, but stays one call away
   // from being switched back on. Permanent deletion remains a manual step in n8n.
