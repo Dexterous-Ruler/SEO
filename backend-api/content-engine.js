@@ -571,8 +571,11 @@ export function suggestTypeFor(site, title, url) {
     // GoodFor's competitors publish in many languages (yuka.io: /recettes/, /it/ricette/,
     // /en/recipes/), so "recipe" is matched in French, Italian, Spanish, German, Portuguese,
     // Dutch, Polish and Turkish too — in the URL path or the title.
-    if (/recipe|how to make|how to cook|ingredients for|homemade|\bbake\b|baked|roast|smoothie|salad|soup|curry|pasta|breakfast|dinner|dessert|recette|ricett[ae]|receta|rezept|receita|recept|przepis|tarif/.test(t)) return 'recipe';
-    if (/what is|is .* (good|bad) for|benefits of|side effects|meaning|definition|explained|ingredient|ingrédient|ingrediente|additi[fv]|aditivo|zusatzstoff|qu.est.ce|che cos|cos.è|qué es|que es|was ist|o que é/.test(t)) return 'definition';
+    if (/recipe|how to make|how to cook|ingredients for|homemade|\bbake\b|baked|roast|smoothie|salad|soup|curry|pasta|breakfast|dinner|dessert|\brecettes?\b|\bricett[ae]\b|\brecetas?\b|\brezepte?\b|\breceitas?\b|\brecept(en)?\b|\bprzepis/.test(t)) return 'recipe';
+    if (/what is|is .* (good|bad) for|benefits of|side effects|meaning|definition|explained|ingredient|qu.est.ce|che cos|cos.è|qué es|was ist|o que é/.test(t)) return 'definition';
+    // An additive's own page sits under an additives section (thefood.app/uk/additives/xanthan-gum);
+    // "additive" in a blog title ("Yuka study: food additive approval") is not a definition.
+    if (/\/(additives?|additifs?|additivi|aditivos?|zusatzstoffe?)\/[^/?#]+/.test(String(url || '').toLowerCase())) return 'definition';
     return 'blog';
   }
   // Law-firm / service sites (go-legal.co.uk, go-visa, settlement, fast-ila…): what a
