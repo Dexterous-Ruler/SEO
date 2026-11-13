@@ -357,6 +357,19 @@ export function mapOpportunities(clusters, now) {
 // Switch routes on (Blog inline / Recipes → Recipe sub / Ingredient Definitions →
 // Definition sub). Anything unknown → 'Blog' (the safe default branch). This is what
 // lets the dashboard create a Recipe or Definition, not only a Blog.
+// A brief's own header lines — "Content Type: Recipe", "**Market:** United States (en-us)",
+// "Type of article — Ingredient Definition". Markdown-tolerant; first match of each wins.
+export function briefTypeAndMarket(text) {
+  const out = { contentType: '', market: '' };
+  for (const raw of String(text || '').split(/\r?\n/).slice(0, 120)) {
+    const line = raw.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[-•]\s*/, '');
+    let m;
+    if (!out.contentType && (m = line.match(/^(?:content|article|page|post)\s*type\s*[:\-–—]\s*(.+)$|^type\s+of\s+(?:article|content|post)\s*[:\-–—]\s*(.+)$/i))) out.contentType = (m[1] || m[2]).trim();
+    else if (!out.market && (m = line.match(/^(?:target\s+)?(?:market|jurisdiction|country|locale)\s*[:\-–—]\s*(.+)$/i))) out.market = m[1].trim();
+  }
+  return out;
+}
+
 export function normalizeCategory(type) {
   const t = String(type || '').toLowerCase().trim();
   if (/recipe/.test(t)) return 'Recipes';

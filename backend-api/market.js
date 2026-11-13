@@ -76,6 +76,25 @@ const DB_BY_NAME = (() => {
 })();
 const baseOf = (label) => String(label).replace(/\s*\([^)]*\)\s*$/, '');
 
+// The country named in free text — a brief's "Market: United States (en-us)" line, "UK (English)",
+// "it-IT", "Italy" — as Sentinel's market label ("United States", "United Kingdom", "UAE"…), or
+// null when there is none ("Global", "International").
+const labelOfDb = (db) => { const c = COUNTRIES.find((x) => x.db === db); return c ? c.label : null; };
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function marketLabelFromText(text) {
+  const s = String(text || '').trim();
+  if (!s) return null;
+  const loc = s.match(/\b([a-z]{2})[-_]([a-z]{2})\b/i);                 // en-us, it_IT, fr-CA → the country half
+  if (loc) { const cc = loc[2].toLowerCase(); const hit = labelOfDb(cc === 'gb' ? 'uk' : cc); if (hit) return hit; }
+  if (/\bU\.?K\.?\b|\bGreat Britain\b|\bBritain\b|\bEngland\b/.test(s)) return labelOfDb('uk');
+  if (/\bUAE\b/i.test(s)) return labelOfDb('ae');
+  if (/\bU\.?S\.?(A\.?)?(?![A-Za-z])/.test(s)) return labelOfDb('us');   // "US", "USA", "U.S." (capitals only; not "USB")
+  const low = s.toLowerCase();
+  const names = [...DB_BY_NAME.entries()].filter(([n]) => n.length > 3).sort((a, b) => b[0].length - a[0].length);
+  for (const [n, db] of names) if (new RegExp(`(^|[^a-z])${esc(n)}([^a-z]|$)`).test(low)) return labelOfDb(db);
+  return null;
+}
+
 // A market ({db, country, language}) → its Target Market option, or '' when the country isn't
 // one the writers know (the row then carries Jurisdiction + Language only, and n8n falls back
 // to those). A language the country has its own option for picks it; otherwise the country's
@@ -111,4 +130,4 @@ export function marketFor(db) {
   };
 }
 
-export default { marketFor, targetMarketFor, TARGET_MARKETS };
+export default { marketFor, targetMarketFor, marketLabelFromText, TARGET_MARKETS };

@@ -2315,10 +2315,20 @@ function CompetitorsScreen({ ctx }) {
   // competitor's own page + live sources; Claude structures angle / outline / sourced key
   // facts / FAQs / internal links. Stored on the item, so it's done once. Resolves the brief
   // result, or null if it failed.
+  // Which market(s) a topic is researched + pushed for: the jurisdictions picked on this screen;
+  // otherwise the topic's OWN country when its page states one (yuka.io/it/ricette/… → Italy, so
+  // the article is written in Italian), as long as this site's writer covers it; else the site's.
+  const pushMarketsFor = (it)=>{
+    const picked = pushJx.length && !(pushJx.length===1 && pushJx[0]===siteJx);
+    if (picked) return pushJx;
+    const own = it && it.jurisdiction && it.jurisdiction!=="Not stated" ? it.jurisdiction : null;
+    if (own && (jxOptions||[]).some(o=>o.label===own)) return [own];
+    return pushJx.length ? pushJx : (siteJx ? [siteJx] : []);
+  };
   const ensureBrief = (it)=> new Promise((resolve)=>{
     setBriefing(it.id);
     ctx.toast("Researching a detailed brief for “"+String(it.title).slice(0,40)+"” — reading the competitor's page + live sources (~45s)…","teal");
-    const jx = pushJx[0] || siteJx || undefined;
+    const jx = pushMarketsFor(it)[0] || undefined;
     const opts = Object.assign({}, jx?{ jurisdiction: jx }:{}, advOpts(it.id));
     API.competitorBriefStart(s.id, it.id, opts).then(st=>{
       if(st && st.error){ ctx.toast(st.error,"clay"); setBriefing(""); resolve(null); return; }
@@ -2350,7 +2360,7 @@ function CompetitorsScreen({ ctx }) {
   const push = async (it, force)=>{
     if(busyId) return;
     const type = types[it.id] || it.suggestedType || (TYPES[0]&&TYPES[0][0]) || "blog";
-    const jxs = pushJx.length ? pushJx : (siteJx ? [siteJx] : []);
+    const jxs = pushMarketsFor(it);
     setBusyId(it.id);
     try{
       let vstatus = it.verifyStatus || null;

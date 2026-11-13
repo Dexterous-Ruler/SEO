@@ -557,7 +557,7 @@ function isIndexUrl(u) { try { const p = new URL(u).pathname.replace(/\/+$/, '')
 // Auto-categorise a competitor topic for THIS site's content types (the same values
 // the dashboard's "Create as" picker uses → airtable.normalizeCategory). Heuristic on
 // the slug/title — good enough as a default the user can change before pushing.
-function suggestTypeFor(site, title, url) {
+export function suggestTypeFor(site, title, url) {
   const t = (String(title || '') + ' ' + String(url || '')).toLowerCase();
   const n = ((site && site.name) || '') + ' ' + ((site && site.url) || '');
   if (/go-?legal\.ai/i.test(n)) {
@@ -568,8 +568,11 @@ function suggestTypeFor(site, title, url) {
     return 'blog';
   }
   if (/good\s?for/i.test(n)) {
-    if (/recipe|how to make|how to cook|ingredients for|homemade|\bbake\b|baked|roast|smoothie|salad|soup|curry|pasta|breakfast|dinner|dessert/.test(t)) return 'recipe';
-    if (/what is|is .* (good|bad) for|benefits of|side effects|meaning|definition|explained|ingredient/.test(t)) return 'definition';
+    // GoodFor's competitors publish in many languages (yuka.io: /recettes/, /it/ricette/,
+    // /en/recipes/), so "recipe" is matched in French, Italian, Spanish, German, Portuguese,
+    // Dutch, Polish and Turkish too — in the URL path or the title.
+    if (/recipe|how to make|how to cook|ingredients for|homemade|\bbake\b|baked|roast|smoothie|salad|soup|curry|pasta|breakfast|dinner|dessert|recette|ricett[ae]|receta|rezept|receita|recept|przepis|tarif/.test(t)) return 'recipe';
+    if (/what is|is .* (good|bad) for|benefits of|side effects|meaning|definition|explained|ingredient|ingrédient|ingrediente|additi[fv]|aditivo|zusatzstoff|qu.est.ce|che cos|cos.è|qué es|que es|was ist|o que é/.test(t)) return 'definition';
     return 'blog';
   }
   // Law-firm / service sites (go-legal.co.uk, go-visa, settlement, fast-ila…): what a
@@ -613,22 +616,53 @@ const JX_WORDS = [
   [/\b(hong kong)\b/i, 'hk'], [/\b(saudi)\b/i, 'sa'], [/\b(nigeria)\b/i, 'ng'], [/\b(philippines)\b/i, 'ph'], [/\b(pakistan)\b/i, 'pk'],
 ];
 const isCountryCode = (c) => !!ISO_COUNTRY[c];
+// A first path segment that is a LANGUAGE folder (not a country code) → the country that language
+// is written for. "en" stays unknown: English is written for many countries.
+const LANG_FOLDER = { sv: 'Sweden', da: 'Denmark', el: 'Greece', cs: 'Czechia', ja: 'Japan', ko: 'South Korea', vi: 'Vietnam', nb: 'Norway' };
+// Section names that only one language uses (yuka.io/recettes/… is French with no locale folder).
+const LANG_SECTIONS = [[/^(recettes|recette|actualites|nutrition-et-sante)$/, 'France'], [/^(ricette|ricetta|notizie|articoli|alimenti)$/, 'Italy'],
+  [/^(recetas|receta|noticias)$/, 'Spain'], [/^(rezepte|rezept|ratgeber)$/, 'Germany'], [/^(receitas|receita)$/, 'Portugal'],
+  [/^(recepten|recept)$/, 'Netherlands'], [/^(przepisy|przepis)$/, 'Poland'], [/^(tarifler|tarif)$/, 'Turkey']];
+// The language a title is written in, from its small grammar words (needs two distinctive ones,
+// so English titles that borrow a word — "Pasta al dente", "Pour-over coffee" — stay unknown).
+const TITLE_LANG = [['Italy', /^(della|delle|degli|dello|con|per|senza|allo|alla|al|di|il|gli|nel|nella|sul|sulla)$/], ['France', /^(les|des|du|et|aux|avec|contre|pour|sans|sur|dans|une|est|au)$/],
+  ['Spain', /^(los|las|del|con|para|sin|y|una|por|el)$/], ['Germany', /^(der|die|das|und|mit|für|ohne|ein|eine|von|zum|zur)$/],
+  ['Portugal', /^(com|para|sem|da|dos|das|uma|ao|pelo|pela)$/], ['Netherlands', /^(het|en|met|voor|zonder|een|van|uit)$/]];
+export function titleLanguageCountry(title) {
+  const words = String(title || '').toLowerCase().normalize('NFC').split(/[^a-zà-ÿ]+/).filter(Boolean);
+  let best = null, bestN = 0, second = 0;
+  for (const [country, re] of TITLE_LANG) {
+    const n = new Set(words.filter((w) => re.test(w))).size;
+    if (n > bestN) { second = bestN; bestN = n; best = country; } else if (n > second) second = n;
+  }
+  return bestN >= 2 && bestN > second ? best : null;
+}
 export function inferJurisdiction(host, url, title) {
-  try {
-    const segs = new URL(url).pathname.toLowerCase().split('/').filter(Boolean);
-    for (const seg of segs.slice(0, 2)) {
-      const m = seg.match(/^([a-z]{2})-([a-z]{2})$/);        // xx-yy: country is whichever half is a country code (en-au, gb-au, pt-br)
-      if (m) { if (isCountryCode(m[2])) return ISO_COUNTRY[m[2]]; if (isCountryCode(m[1])) return ISO_COUNTRY[m[1]]; continue; }
-      if (/^[a-z]{2}$/.test(seg) && isCountryCode(seg) && !AMBIGUOUS_BARE.has(seg)) return ISO_COUNTRY[seg];   // /uk/ /au/
-      if (seg === 'usa') return ISO_COUNTRY.us;
-    }
-  } catch {}
+  let segs = [];
+  try { segs = new URL(url).pathname.toLowerCase().split('/').filter(Boolean); } catch {}
+  for (const seg of segs.slice(0, 2)) {
+    const m = seg.match(/^([a-z]{2})-([a-z]{2})$/);        // xx-yy: country is whichever half is a country code (en-au, gb-au, pt-br)
+    if (m) { if (isCountryCode(m[2])) return ISO_COUNTRY[m[2]]; if (isCountryCode(m[1])) return ISO_COUNTRY[m[1]]; continue; }
+    if (/^[a-z]{2}$/.test(seg) && isCountryCode(seg) && !AMBIGUOUS_BARE.has(seg)) return ISO_COUNTRY[seg];   // /uk/ /au/
+    if (seg === 'usa') return ISO_COUNTRY.us;
+  }
+  // /it/ is also an English word ("IT services"), so it counts as Italian only as a locale folder:
+  // the FIRST segment with more path after it (yuka.io/it/ricette/…), and not an IT-services page.
+  if (segs[0] === 'it' && segs.length > 1 && !/^(services?|support|solutions?|consult|security|managed|helpdesk|outsourc|jobs|careers|department)/.test(segs[1])) return 'Italy';
+  if (segs[0] && LANG_FOLDER[segs[0]] && segs.length > 1) return LANG_FOLDER[segs[0]];
   const t = String(title || '');
   for (const [re, code] of JX_WORDS) if (re.test(t)) return ISO_COUNTRY[code];
   const parts = String(host || '').toLowerCase().split('.');
   const two = parts.slice(-2).join('.'); const one = parts.slice(-1)[0];
   if (JX_TLD[two]) return ISO_COUNTRY[JX_TLD[two]];
   if (!GENERIC_TLD.has(one) && isCountryCode(one)) return ISO_COUNTRY[one];   // .de .fr .ie …
+  // Last signals, still from the page itself: a section only one language uses (/recettes/),
+  // then the title's own language. An English page with no country signal stays "Not stated".
+  if (!(segs[0] === 'en' || /^en-/.test(segs[0] || ''))) {
+    for (const seg of segs.slice(0, 2)) for (const [re, country] of LANG_SECTIONS) if (re.test(seg)) return country;
+    const byTitle = titleLanguageCountry(title);
+    if (byTitle) return byTitle;
+  }
   return 'Not stated';
 }
 
@@ -1420,6 +1454,20 @@ export function marketsNeedingBrief(it, jurisdictions, siteDb) {
   return marketsForLabels(jurisdictions, marketFor(siteDb)).filter((mk) => !briefForMarket(it, mk.country));
 }
 
+// The Category value to write: the table's own option (canonical match). A type the table has
+// no option for (e.g. "How To Guide" on GoodFor, which only has Blog / Ingredient Definitions /
+// Recipes) becomes "Blog" rather than a brand-new option the n8n router doesn't know.
+export function categoryFor(value, choices) {
+  const v = airtable.canonicalChoice(value, choices);
+  if (!Array.isArray(choices) || !choices.length || choices.some((c) => c && c.name === v)) return v;
+  return choices.some((c) => c && c.name === 'Blog') ? 'Blog' : v;
+}
+// "Type of Article" is read only by the legal sites' writers (go-legal.ai's routes on it).
+// GoodFor's n8n writers never read it, so its rows don't get one (it was always "Blog Post").
+export function writesTypeOfArticle(site) {
+  return !/good\s?for/i.test(`${(site && site.name) || ''} ${(site && site.url) || ''}`);
+}
+
 export async function autoDraft(siteId, { topN = 5, actionType, ids, category, jurisdictions, force, upsertBy, extraFields, startWriting } = {}) {
   if (!siteId) return { error: 'No site selected.' };
   const n = Math.min(Math.max(Number(topN) || 5, 1), 50);
@@ -1504,7 +1552,8 @@ export async function autoDraft(siteId, { topN = 5, actionType, ids, category, j
       if (!force && v && v.status && v.status !== 'verified') { blocked.push({ id: it.id, title: it.title, jurisdiction: mk.country, verifyStatus: v.status, summary: v.summary }); continue; }
       const row = airtable.mapArticleBrief(cluster, brief, briefField, names, cat, mk);
       if (!row || !row.Keyword) continue;
-      if (row.Category) row.Category = airtable.canonicalChoice(row.Category, categoryChoices);
+      if (row.Category) row.Category = categoryFor(row.Category, categoryChoices);
+      if (!writesTypeOfArticle(site)) delete row['Type of Article'];
       if (row['Target Market'] != null) { const tm = airtable.fitChoice(row['Target Market'], targetMarketField); if (tm) row['Target Market'] = tm; else delete row['Target Market']; }
       if (extraFields) for (const [k, val] of Object.entries(extraFields)) if (names.has(k) && val != null && String(val).trim()) row[k] = val;
       const keyword = String(row.Keyword).trim().toLowerCase();
