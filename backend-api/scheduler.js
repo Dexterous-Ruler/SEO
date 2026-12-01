@@ -414,6 +414,9 @@ async function heartbeat() {
   const was = IS_LEADER;
   IS_LEADER = await acquireLeader();
   if (IS_LEADER !== was) console.log(`[scheduler] leadership ${IS_LEADER ? 'ACQUIRED' : 'lost'} by ${INSTANCE}` + (LOCK_OK ? '' : ' (single-instance: no lock table)'));
+  // After a deploy the old instance's lock outlives the 25s boot sweep, so the new leader used
+  // to wait for the next HOURLY tick, and each redeploy restarted that hour. Sweep on takeover.
+  if (IS_LEADER && !was) setTimeout(() => { tick().catch(() => {}); }, 5000);
 }
 
 export function startScheduler() {
