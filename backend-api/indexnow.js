@@ -5,13 +5,12 @@
 // pages get re-crawled in hours instead of days.
 //
 // The protocol is dead simple and key-based:
-//   1. Derive a stable key for the host (hex, 8–128 chars).
-//   2. Publish that key as a text file at  https://<host>/<key>.txt  whose body
-//      is exactly the key (proves you control the host).
-//   3. POST { host, key, keyLocation, urlList } to the IndexNow endpoint.
+//   1. The site serves a key as a text file at  https://<host>/<key>.txt  whose body
+//      is exactly the key (proves you control the host). The Sentinel mu-plugin
+//      (1.23.0+) creates and serves it; indexing.js asks the plugin for it.
+//   2. POST { host, key, keyLocation, urlList } to the IndexNow endpoint.
 //
-// Zero deps, pure JS, global fetch. No persistence, no Supabase — the key is
-// derived deterministically from a seed so it survives restarts without storage.
+// Zero deps, pure JS, global fetch.
 // Every network call degrades gracefully and never throws: a 403 from the
 // endpoint (key file unreachable) comes back as { ok:false, keyMissing:true }
 // with a clear, actionable message instead of an exception.
@@ -33,39 +32,6 @@ export function normalizeHost(input) {
   return h.toLowerCase();
 }
 
-// FNV-1a 32-bit (same fingerprint primitive used in drift.js) — fast, stable,
-// dependency-free. NOT crypto; we only need a deterministic seed → key mapping.
-function fnv1a(str) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
-  }
-  return ('00000000' + h.toString(16)).slice(-8);
-}
-
-// Derive a deterministic IndexNow key from any seed (siteId, host, or an
-// operator-chosen string). The protocol requires the key be 8–128 hex-ish chars
-// ([a-z0-9-]); we mix the seed through FNV with a few salts to reach 32 hex
-// chars so the same seed always yields the same publishable key (no storage
-// needed). Returns lowercase hex.
-export function keyFromSeed(seed) {
-  const s = String(seed == null ? '' : seed).trim() || 'sentinel-indexnow';
-  // Four salted passes → 32 hex chars (well inside the 8–128 window).
-  return (
-    fnv1a(s) +
-    fnv1a('a:' + s) +
-    fnv1a(s + ':b') +
-    fnv1a('c:' + s + ':c')
-  );
-}
-
-// The exact body that must be served at  https://<host>/<key>.txt . The
-// IndexNow spec requires the file content to BE the key (and nothing else).
-export function keyFileContent(key) {
-  return String(key || '').trim();
-}
-
 // Submit a batch of URLs to the IndexNow network. Filters the list to URLs on
 // `host`, posts the canonical JSON payload, and maps the well-known responses
 // to a friendly shape. Never throws.
@@ -77,7 +43,7 @@ export function keyFileContent(key) {
 export async function submit(host, key, urls) {
   const cleanHost = normalizeHost(host);
   if (!cleanHost) return { ok: false, error: 'A host is required.' };
-  if (!key) return { ok: false, error: 'A key is required — derive one with /indexnow-key first.' };
+  if (!key) return { ok: false, error: 'A key is required (the Sentinel plugin serves it).' };
 
   // Keep only well-formed URLs that live on this host (the endpoint 422s a
   // mixed-host list, so we filter rather than fail the whole batch).
@@ -131,4 +97,4 @@ export async function submit(host, key, urls) {
   return { ok: false, status, host: cleanHost, keyLocation, submitted: 0, error: `IndexNow → ${status} ${text.slice(0, 200)}` };
 }
 
-export default { normalizeHost, keyFromSeed, keyFileContent, submit };
+export default { normalizeHost, submit };

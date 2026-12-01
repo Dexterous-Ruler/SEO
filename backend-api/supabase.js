@@ -345,7 +345,7 @@ export const db = {
     // no backend-originated activity landed at all (the feed silently went blind). Omitting
     // the column fails NOT NULL and a nil uuid fails the FK, so we must resolve an actual
     // user: caller-supplied → the site's owner → env default → any site's owner (all sites
-    // here belong to the same user). Only if none resolves do we skip (never throw).
+    // here belong to the same user). If none resolves the row is saved with no owner.
     const isUuid = (v) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
     let owner = row && row.owner;
     if (!isUuid(owner) && row && row.site_id) {
@@ -355,7 +355,9 @@ export const db = {
     if (!isUuid(owner)) {
       try { const sites = await this.listSites(); const o = (sites || []).map((s) => s && s.owner).find(isUuid); if (o) owner = o; } catch (e) {}
     }
-    if (!isUuid(owner)) { console.warn('[activity] no resolvable owner uuid — skipping log:', row && row.type); return null; }
+    // No site has an owner, so this used to skip EVERY scheduler note and alert (none since
+    // Jul-14). The live activity.owner column accepts null (other rows already have it).
+    if (!isUuid(owner)) owner = null;
     try { return await rest('activity', { method: 'POST', body: JSON.stringify({ ...row, owner }) }); }
     catch (e) { console.warn('[activity] insert failed:', String(e && e.message || e).slice(0, 160)); return null; }
   },

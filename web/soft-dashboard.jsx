@@ -4891,72 +4891,71 @@ function fmtDriftVal(v){
   const s=String(v); return s.length?s:"—";
 }
 
-/* ---------------- IndexNow panel (near Search Console indexing) ----------------
-   Deterministic key + publish instruction, then submit URLs to IndexNow (Bing/Yandex/
-   Naver/Seznam). 403 → keyMissing notice (key file not yet served). */
-function IndexNowPanel({ ctx }) {
+/* ---------------- Indexing panel (Search Console → Indexing) ----------------
+   Pages of every type published in the last 30 days: is each one indexed by Google and, if
+   not, why; which were sent to Google (Indexing API) and to Bing & co. (IndexNow). The
+   server does this every 6 hours on its own; "Check & send now" runs it for this site. */
+function IndexingPanel({ ctx }) {
   const s = ctx.site;
   const API = window.SentinelAPI;
-  const [keyInfo,setKeyInfo] = useState(null);
-  const [keyBusy,setKeyBusy] = useState(false);
-  const [urls,setUrls] = useState("");
-  const [subBusy,setSubBusy] = useState(false);
-  useEffect(()=>{ setKeyInfo(null); setUrls(""); },[s.id]);
-  const getKey = ()=>{
-    setKeyBusy(true);
-    API.indexnowKey(s.id).then(r=>{
-      if(r.error){ ctx.toast("IndexNow: "+r.error,"clay"); return; }
-      setKeyInfo(r);
-    }).catch(e=>ctx.toast(e.message,"clay")).finally(()=>setKeyBusy(false));
+  const [st,setSt] = useState(null);
+  const [busy,setBusy] = useState(false);
+  const [showIndexed,setShowIndexed] = useState(false);
+  const timer = useRef(null);
+  const ago = (t)=> t ? (window.timeAgo ? window.timeAgo(t) : new Date(t).toLocaleString()) : "";
+  const load = ()=> API.indexingStatus(s.id).then(r=>{ if(r && !r.error) setSt(r); return r; }).catch(()=>null);
+  const poll = ()=>{ timer.current = setTimeout(()=>{ load().then(r=>{ if(r && r.running) poll(); else { setBusy(false); ctx.toast("Indexing check finished","teal"); } }); }, 4000); };
+  useEffect(()=>{ setSt(null); setShowIndexed(false); setBusy(false); load().then(r=>{ if(r && r.running){ setBusy(true); poll(); } }); return ()=>clearTimeout(timer.current); },[s.id]);
+  const run = ()=>{
+    setBusy(true);
+    API.indexingRun(s.id).then(r=>{ if(r.error){ ctx.toast(r.error,"clay"); setBusy(false); return; } poll(); })
+      .catch(e=>{ ctx.toast(e.message,"clay"); setBusy(false); });
   };
-  const copy = (text,label)=>{ try{ navigator.clipboard.writeText(text); ctx.toast((label||"Copied")+" ✓","teal"); }catch(e){ ctx.toast("Select & copy manually","gold"); } };
-  const submit = ()=>{
-    if(!keyInfo||!keyInfo.key){ ctx.toast("Get a key first","gold"); return; }
-    const list=(urls||"").split(/\s+/).map(u=>u.trim()).filter(Boolean);
-    if(!list.length){ ctx.toast("Paste at least one URL","gold"); return; }
-    setSubBusy(true);
-    API.indexnowSubmit(s.id, keyInfo.key, list).then(r=>{
-      if(r.error){ ctx.toast("IndexNow: "+r.error,"clay"); return; }
-      if(r.keyMissing){ ctx.toast("Key file not found at "+(keyInfo.publishAt||"the publish URL")+" — publish it first","gold"); return; }
-      if(r.ok){ ctx.toast((r.submitted!=null?r.submitted:list.length)+" URL(s) submitted to IndexNow ✓","teal"); return; }
-      ctx.toast("IndexNow: "+(r.reason||("status "+(r.status||"?"))),"gold");
-    }).catch(e=>ctx.toast(e.message,"clay")).finally(()=>setSubBusy(false));
-  };
+  const urls = (st && st.urls) || [];
+  const notIdx = urls.filter(u=>u.indexed===false), idx = urls.filter(u=>u.indexed===true), unchecked = urls.filter(u=>u.indexed==null);
+  const g = st && st.google, b = st && st.indexnow;
+  const line = (label, x, okText)=> x && (
+    <div style={{ display:"flex", alignItems:"flex-start", gap:9, fontSize:12.5, lineHeight:1.5 }}>
+      <Icon name={x.error?"alert":"check"} size={15} style={{ color:x.error?"var(--clay)":"var(--t-600)", flexShrink:0, marginTop:2 }} />
+      <span><b>{label}:</b> {x.error ? x.error : okText} <span style={{ color:"var(--faint)" }}>{ago(x.at)}</span></span>
+    </div>
+  );
+  const row = (u,i)=>(
+    <div key={i} style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 12px", borderRadius:"var(--r-md)", background:"var(--bg)", boxShadow:"var(--neo-in)", fontSize:12.5, flexWrap:"wrap" }}>
+      <Icon name={u.indexed?"check":"alert"} size={15} style={{ color:u.indexed?"var(--t-600)":"var(--clay)", flexShrink:0 }} />
+      <a href={u.url} target="_blank" style={{ flex:1, minWidth:180, fontFamily:"var(--mono)", color:"var(--ink)", textDecoration:"none", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{(u.url||"").replace(/^https?:\/\/[^/]+/,"")||"/"}</a>
+      <span style={{ fontSize:12, color:u.indexed?"var(--muted)":"var(--ink-2)" }}>{u.reason}</span>
+      {(u.googlePushedAt||u.indexnowAt) && <span style={{ fontSize:11, color:"var(--faint)" }}>{[u.googlePushedAt&&("sent to Google "+ago(u.googlePushedAt)), u.indexnowAt&&("sent to Bing "+ago(u.indexnowAt))].filter(Boolean).join(" · ")}</span>}
+    </div>
+  );
   return (
     <div>
       <div style={{ display:"flex", alignItems:"flex-start", gap:12, marginBottom:10, flexWrap:"wrap" }}>
         <div style={{ flex:1, minWidth:220 }}>
-          <div style={{ fontSize:13.5, fontWeight:700 }}>IndexNow — instant index across Bing, Yandex &amp; more</div>
-          <div style={{ fontSize:12, color:"var(--muted)", marginTop:2 }}>Generate a verification key, publish it once at your site root, then ping IndexNow whenever a page changes — no Search Console required.</div>
+          <div style={{ fontSize:13.5, fontWeight:700 }}>Getting new pages indexed</div>
+          <div style={{ fontSize:12, color:"var(--muted)", marginTop:2 }}>Every 6 hours the dashboard finds the pages published in the last 30 days (posts, pages, recipes and every other type), asks Google whether each one is indexed, and sends the ones that aren't to Google and Bing.</div>
         </div>
-        <NeoButton kind="soft" size="sm" icon={keyBusy?undefined:"lock"} disabled={keyBusy} onClick={getKey}>{keyBusy&&<Icon name="cog" size={15} className="audit-spin" />}{keyBusy?"Generating…":(keyInfo?"Regenerate key":"Get key")}</NeoButton>
+        <NeoButton kind="primary" size="sm" icon={busy?undefined:"upload"} disabled={busy||(st&&st.running)} onClick={run}>{busy&&<Icon name="cog" size={15} className="audit-spin" />}{busy?"Checking…":"Check & send now"}</NeoButton>
       </div>
-
-      {keyInfo && (
-        <div style={{ padding:"12px 14px", borderRadius:"var(--r-md)", background:"var(--bg)", boxShadow:"var(--neo-in)", marginBottom:12 }}>
-          <div style={{ display:"flex", alignItems:"center", gap:9, flexWrap:"wrap" }}>
-            <span style={{ fontSize:11, fontWeight:700, color:"var(--faint)", textTransform:"uppercase", letterSpacing:.4 }}>Key</span>
-            <code style={{ flex:1, minWidth:160, fontSize:12.5, fontFamily:"var(--mono)", color:"var(--ink)", wordBreak:"break-all" }}>{keyInfo.key}</code>
-            <NeoButton kind="ghost" size="sm" icon="doc" onClick={()=>copy(keyInfo.key,"Key copied")}>Copy</NeoButton>
+      {!st && <div style={{ padding:"10px 2px", fontSize:13, color:"var(--muted)" }}>Loading…</div>}
+      {st && !st.at && !st.running && <div style={{ padding:"10px 2px", fontSize:13, color:"var(--muted)" }}>Not checked yet. It runs on its own within 6 hours, or click “Check &amp; send now”.</div>}
+      {st && st.error && <div style={{ fontSize:12.5, color:"var(--clay)", marginBottom:8 }}>{st.error}</div>}
+      {st && st.at && (
+        <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+          <div style={{ display:"flex", gap:10, alignItems:"center", flexWrap:"wrap" }}>
+            <Chip tone="teal" size="sm">{idx.length} indexed</Chip>
+            <Chip tone={notIdx.length?"clay":"gray"} size="sm">{notIdx.length} not indexed</Chip>
+            {unchecked.length>0 && <Chip tone="gray" size="sm">{unchecked.length} not checked yet</Chip>}
+            <span style={{ fontSize:12, color:"var(--muted)" }}>{urls.length} page(s) published in the last 30 days · checked {ago(st.at)}</span>
           </div>
-          <div style={{ marginTop:10, paddingTop:10, borderTop:"1px solid var(--line-soft)" }}>
-            <div style={{ fontSize:12, color:"var(--ink)", lineHeight:1.5 }}>Serve a file containing the key at:</div>
-            <div style={{ display:"flex", alignItems:"center", gap:9, marginTop:6, flexWrap:"wrap" }}>
-              <code style={{ flex:1, minWidth:160, fontSize:12, fontFamily:"var(--mono)", color:"var(--t-700)", wordBreak:"break-all" }}>{keyInfo.publishAt}</code>
-              <NeoButton kind="ghost" size="sm" icon="doc" onClick={()=>copy(keyInfo.publishAt,"URL copied")}>Copy URL</NeoButton>
-              {keyInfo.keyFile!=null && <NeoButton kind="ghost" size="sm" icon="doc" onClick={()=>copy(keyInfo.keyFile,"File contents copied")}>Copy file</NeoButton>}
-            </div>
-            <div style={{ fontSize:11, color:"var(--faint)", marginTop:6 }}>The file's body must be exactly the key text shown above. Once it's live, submit URLs below.</div>
-          </div>
+          {line("Google", g, g && g.ok ? `asked to crawl ${g.ok} page(s)` : "nothing new to send")}
+          {line("Bing & others", b, b && b.ok ? `${b.sent} new page(s) sent` : "nothing new to send")}
+          {notIdx.map(row)}
+          {notIdx.length===0 && urls.length>0 && <div style={{ padding:"6px 2px", fontSize:13, color:"var(--muted)" }}>Every page Google has checked is indexed. ✅</div>}
+          {idx.length>0 && <button type="button" onClick={()=>setShowIndexed(v=>!v)} style={{ alignSelf:"flex-start", background:"none", border:"none", padding:"4px 2px", fontSize:12, color:"var(--t-700)", cursor:"pointer" }}>{showIndexed?"Hide":"Show"} indexed pages ({idx.length})</button>}
+          {showIndexed && idx.map(row)}
         </div>
       )}
-
-      <textarea value={urls} onChange={e=>setUrls(e.target.value)} placeholder={"https://your-site.com/page-a\nhttps://your-site.com/page-b"} rows={4}
-        style={{ width:"100%", boxSizing:"border-box", padding:"11px 14px", fontSize:12.5, fontFamily:"var(--mono)", lineHeight:1.6, border:"none", borderRadius:"var(--r-md)", background:"var(--bg)", boxShadow:"var(--neo-in)", color:"var(--ink)", resize:"vertical" }} />
-      <div style={{ display:"flex", alignItems:"center", gap:10, marginTop:10, flexWrap:"wrap" }}>
-        <span style={{ fontSize:11.5, color:"var(--muted)" }}>One URL per line — only URLs on this site's host are submitted.</span>
-        <NeoButton kind="primary" size="sm" icon={subBusy?undefined:"upload"} disabled={subBusy||!keyInfo} style={{ marginLeft:"auto" }} onClick={submit}>{subBusy&&<Icon name="cog" size={15} className="audit-spin" />}{subBusy?"Submitting…":"Submit to IndexNow"}</NeoButton>
-      </div>
     </div>
   );
 }
@@ -5011,7 +5010,6 @@ function GscScreen({ ctx }) {
   useEffect(()=>{ setData(null); setProps([]); setSaText(""); setErr(null); setDecay(null); setAnom(null); setIdxHealth(null); setDrops(null); setPropMenu(false); if(live) API.gscStatus(s.id).then(setStatus).catch(()=>{}); },[s.id]);
   const runIndexHealth = ()=>{ setIdxBusy("health"); setErr(null); API.gscIndexHealth(s.id).then(r=>{ if(r.error){setErr({msg:r.error,needsConnect:r.needsConnect});return;} setIdxHealth(r); }).catch(e=>setErr({msg:e.message})).finally(()=>setIdxBusy("")); };
   const runRankDrops = ()=>{ setIdxBusy("drops"); setErr(null); API.gscRankingDrops(s.id).then(r=>{ if(r.error){setErr({msg:r.error});return;} setDrops(r); }).catch(e=>setErr({msg:e.message})).finally(()=>setIdxBusy("")); };
-  const submitIndex = ()=>{ setIdxBusy("submit"); API.gscSubmitUrls(s.id).then(r=>{ if(r.error){ctx.toast("Indexing: "+r.error,"clay");return;} ctx.toast(r.succeeded+"/"+r.submitted+" URLs submitted to Google for indexing","teal"); }).catch(e=>ctx.toast(e.message,"clay")).finally(()=>setIdxBusy("")); };
   const loadAnom = ()=>{
     setAnomBusy(true); setErr(null);
     API.gscAnomalies(s.id, 90).then(r=>{ if(r.error){ setErr({ msg:r.error, needsConnect:r.needsConnect, needsProperty:r.needsProperty }); return; } setAnom(r); }).catch(e=>setErr({ msg:e.message })).finally(()=>setAnomBusy(false));
@@ -5689,17 +5687,8 @@ function GscScreen({ ctx }) {
             )}
             {tab==="indexing" && (
               <div style={{ display:"flex", flexDirection:"column", gap:18 }}>
-                {/* Auto-index */}
-                <div>
-                  <div style={{ display:"flex", alignItems:"flex-start", gap:12, marginBottom:10, flexWrap:"wrap" }}>
-                    <div style={{ flex:1, minWidth:220 }}>
-                      <div style={{ fontSize:13.5, fontWeight:700 }}>Auto-index new content</div>
-                      <div style={{ fontSize:12, color:"var(--muted)", marginTop:2 }}>Submit your pages to Google's Indexing API programmatically (≈200/day) — past the manual "Request indexing" 10/day limit.</div>
-                    </div>
-                    <NeoButton kind="primary" size="sm" icon={idxBusy==="submit"?undefined:"upload"} disabled={idxBusy==="submit"} onClick={submitIndex}>{idxBusy==="submit"&&<Icon name="cog" size={15} className="audit-spin" />}{idxBusy==="submit"?"Submitting…":"Submit pages to Google"}</NeoButton>
-                  </div>
-                  <div style={{ fontSize:11, color:"var(--faint)" }}>Requires the Indexing API enabled + the service account set as an <b>Owner</b> of this property.</div>
-                </div>
+                {/* New pages: indexed by Google? sent to Google + Bing */}
+                <IndexingPanel ctx={ctx} />
                 {/* De-index health */}
                 <div style={{ borderTop:"1px solid var(--line-soft)", paddingTop:14 }}>
                   <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:10, flexWrap:"wrap" }}>
@@ -5745,10 +5734,6 @@ function GscScreen({ ctx }) {
                       {(drops.drops||[]).length===0 && <div style={{ padding:"10px", fontSize:13, color:"var(--muted)" }}>No significant ranking drops — positions are holding. ✅</div>}
                     </div>
                   )}
-                </div>
-                {/* IndexNow — instant index ping (Bing/Yandex/etc.), independent of GSC */}
-                <div style={{ borderTop:"1px solid var(--line-soft)", paddingTop:14 }}>
-                  <IndexNowPanel ctx={ctx} />
                 </div>
                 {/* Drift — diff a live page vs its saved baseline for silent SEO regressions */}
                 <div style={{ borderTop:"1px solid var(--line-soft)", paddingTop:14 }}>

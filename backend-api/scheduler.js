@@ -2,7 +2,7 @@
 // Automation scheduler — runs the SAFE, analysis/sync jobs on a schedule so the
 // dashboard works hands-off. By design it NEVER writes to a site's live pages
 // (meta/CSS/image swaps stay in the human-reviewed Review Queue). It only:
-//   • auto-indexes recent URLs via Google's Indexing API (bypasses 10/day limit)
+//   • gets new pages indexed: checks them with Google, sends them to Google + Bing (indexing.js)
 //   • refreshes GSC index-health + ranking-drops + content-decay → activity alerts
 //   • pushes new content-gap keywords into each site's Airtable (de-duped)
 //
@@ -24,6 +24,7 @@ import * as engine from './content-engine.js';
 import * as pushQueue from './push-queue.js';
 import * as uxcrawl from './ux-crawl.js';
 import * as writerFailures from './writer-failures.js';
+import * as indexing from './indexing.js';
 import { WordPressClient } from '../src/wp/client.js';
 
 const DAY = 86400000;
@@ -100,28 +101,23 @@ async function alertWeekly(siteId, kind, text, ok = false) {
   await mark(siteId, key);
 }
 
-// ── Job: auto-index recent posts/pages via the Indexing API ─────────────────
-async function jobAutoIndex(site) {
-  const saStr = await db.getGscSa(site.id).catch(() => null);
-  if (!saStr) return;
-  let urls = [];
-  try {
-    const { baseUrl, username, appPassword } = await credsForSite(site.id);
-    const wp = new WordPressClient({ baseUrl, username, appPassword });
-    const [pg, ps] = await Promise.all([
-      wp.list('pages', { perPage: 30, fields: 'link' }).catch(() => []),
-      wp.list('posts', { perPage: 30, fields: 'link' }).catch(() => []),
-    ]);
-    urls = [...pg, ...ps].map((r) => r.link).filter(Boolean);
-  } catch (e) { return; }
-  if (!urls.length) return;
-  try {
-    const r = await gscIndex.submitUrls(JSON.parse(saStr), urls, { type: 'URL_UPDATED' });
-    if (r.succeeded) await note(site.id, `Auto-indexed ${r.succeeded}/${r.submitted} URLs with Google`);
-    else if (r.failed) await alertWeekly(site.id, 'autoindex-setup', `Auto-index needs one-time setup: enable the Indexing API in Google Cloud, and add the connected Google account as an Owner of this property in Search Console. (${r.failed} URL(s) pending — this reminder shows weekly until fixed.)`);
-  } catch (e) {
-    await alertWeekly(site.id, 'autoindex-setup', 'Auto-index needs setup — ' + String(e.message || e).slice(0, 120) + ' (enable the Indexing API + verify ownership; weekly reminder).');
-  }
+// ── Job: get new pages indexed (indexing.js) ────────────────────────────────
+// Pages of every post type published in the last 30 days: checked with Google, the ones it
+// hasn't indexed sent to Google's Indexing API, new ones sent to Bing & co. via IndexNow.
+async function jobIndexing(site) {
+  const r = await indexing.runSite(site);
+  if (r.error) return alertWeekly(site.id, 'indexing-wp', 'The indexing check could not run: ' + r.error);
+  const g = r.google || {}, b = r.indexnow || {};
+  const sentNow = (x) => x.at === r.at && x.ok;
+  const parts = [];
+  if (sentNow(g)) parts.push(`asked Google to crawl ${g.ok} page(s)`);
+  if (sentNow(b)) parts.push(`sent ${b.sent} new page(s) to Bing & other IndexNow engines`);
+  if (parts.length) await note(site.id, 'Indexing: ' + parts.join('; '));
+  if (g.at === r.at && g.error) await alertWeekly(site.id, 'indexing-google', 'New pages are not reaching Google: ' + g.error);
+  if (b.at === r.at && b.error) await alertWeekly(site.id, 'indexing-indexnow', 'New pages are not reaching Bing: ' + b.error);
+  const checked = (r.urls || []).filter((u) => u.google && !u.google.error);
+  const notIndexed = checked.filter((u) => !u.google.indexed);
+  if (notIndexed.length) await alertWeekly(site.id, 'indexing-new', `${notIndexed.length} of ${checked.length} pages published in the last 30 days are not indexed by Google yet (Search Console → Indexing & Drops shows why).`);
 }
 
 // ── Job: GSC health — surface not-indexed pages, ranking drops, decay ───────
@@ -366,7 +362,7 @@ async function jobJudgmentsPoll(site) {
 }
 
 const JOBS = [
-  { name: 'auto-index', every: DAY, run: jobAutoIndex },
+  { name: 'indexing', every: 6 * HOUR, run: jobIndexing },   // new pages → checked with Google, sent to Google + Bing
   { name: 'radar-poll', every: 12 * HOUR, run: jobRadarPoll },
   { name: 'judgments-poll', every: 2 * HOUR, run: jobJudgmentsPoll },
   { name: 'gsc-health', every: DAY, run: jobGscHealth },
@@ -433,7 +429,7 @@ export function startScheduler() {
     setTimeout(watch, 90 * 1000);
     setInterval(watch, 10 * 60 * 1000);
   }
-  console.log('[scheduler] automation enabled (cluster-safe leader lock) — auto-index, gsc-health, keyword-push, image-optimize, apply-css, backlink-watch');
+  console.log('[scheduler] automation enabled (cluster-safe leader lock) — indexing, gsc-health, keyword-push, image-optimize, apply-css, backlink-watch');
 }
 
 export default { startScheduler };

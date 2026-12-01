@@ -228,7 +228,7 @@ function nicheWithMarket(site, db) {
 import { limiters, infraStats, withTimeout, HEAVY_MAX_QUEUE, Limiter, TTLCache } from './infra.js';
 import * as jobs from './jobs.js';
 import * as drift from './drift.js';
-import * as indexnow from './indexnow.js';
+import * as indexing from './indexing.js';
 import * as engine from './content-engine.js';
 
 // Resolve credentials for an operation: prefer a stored siteId (secure — secret
@@ -489,9 +489,12 @@ async function submitOneForIndex(siteId, url) {
   if (!saStr) return { skipped: true, reason: 'Google not connected — content updated, but not auto-submitted for indexing.' };
   try {
     const r = await gscIndex.submitUrls(JSON.parse(saStr), [url], { type: 'URL_UPDATED' });
-    return { ok: true, result: r };
+    // Only "ok" when Google accepted it: this said ok (and the UI "re-submitted to Google")
+    // even though Google had refused every URL since June.
+    if (r.succeeded) return { ok: true, result: r };
+    return { error: 'Not sent to Google: ' + indexing.plainGoogleError((r.results[0] || {}).error) };
   } catch (e) {
-    return { error: 'Indexed-submit failed: ' + e.message + ' — enable the Indexing API and make the service account an OWNER of the property.' };
+    return { error: 'Not sent to Google: ' + indexing.plainGoogleError(e.message) };
   }
 }
 
@@ -1758,26 +1761,18 @@ const routes = {
 
   // ── GSC Index Health (auto-index, de-index detection, ranking drops) ────
   // Shared resolver for the GSC service account + property.
-  // Auto-submit URLs to Google's Indexing API (beyond the manual 10/day limit).
-  'POST /gsc-submit-urls': async (body) => {
-    const saStr = await db.getGscSa(body.siteId).catch(() => null);
-    if (!saStr) return { error: 'Google Search Console not connected.', needsConnect: true };
-    let urls = Array.isArray(body.urls) ? body.urls : [];
-    // If none supplied, pull recent WP content (posts+pages) as the candidate set.
-    if (!urls.length) {
-      try {
-        const { baseUrl, username, appPassword } = await credsForSite(body.siteId);
-        const wp = new WordPressClient({ baseUrl, username, appPassword });
-        const [pg, ps] = await Promise.all([
-          wp.list('pages', { perPage: 50, fields: 'link' }).catch(() => []),
-          wp.list('posts', { perPage: 50, fields: 'link' }).catch(() => []),
-        ]);
-        urls = [...pg, ...ps].map((r) => r.link).filter(Boolean);
-      } catch (e) {}
-    }
-    if (!urls.length) return { error: 'No URLs to submit.' };
-    try { return await gscIndex.submitUrls(JSON.parse(saStr), urls, { type: body.type || 'URL_UPDATED' }); }
-    catch (e) { return { error: 'Indexing API: ' + e.message + ' — ensure the Indexing API is enabled and the service account is an OWNER of the property.' }; }
+  // New pages → checked with Google, sent to Google + Bing (indexing.js; also every 6h on the
+  // scheduler). Runs in the background; the Indexing tab polls /indexing-status.
+  'POST /indexing-run': async (body) => {
+    const site = body.siteId ? await db.getSite(body.siteId).catch(() => null) : null;
+    if (!site) return { error: 'No site selected.' };
+    return indexing.startRun(site);
+  },
+  'POST /indexing-status': async (body) => {
+    if (!body.siteId) return { error: 'No site selected.' };
+    const st = await indexing.getStatus(body.siteId);
+    const urls = ((st && st.urls) || []).map((u) => ({ url: u.url, published: u.published, type: u.type, indexed: u.google ? !!u.google.indexed : null, reason: indexing.plainReason(u.google), lastCrawl: u.google ? u.google.lastCrawl : null, googlePushedAt: u.googlePushedAt || null, indexnowAt: u.indexnowAt || null }));
+    return { running: indexing.isRunning(body.siteId), at: st ? st.at : null, error: st ? st.error : null, google: st ? st.google : null, indexnow: st ? st.indexnow : null, urls };
   },
 
   // Detect which top pages are NOT indexed (URL Inspection API).
@@ -4734,32 +4729,6 @@ const routes = {
   'POST /drift-check': async (body) => {
     if (!body.url) return { error: 'A page url is required.' };
     return drift.checkDrift(body.siteId || null, body.url, { updateBaseline: !!body.updateBaseline });
-  },
-
-  // ── IndexNow (instant re-crawl: Bing / Yandex / Seznam / Naver …) ───────────
-  // Derive the deterministic IndexNow key for a site + the text-file the operator
-  // must publish at the host root. NOT heavy. Host is derived from the site url.
-  'POST /indexnow-key': async (body) => {
-    if (!body.siteId) return { error: 'siteId required' };
-    const site = await db.getSite(body.siteId).catch(() => null);
-    if (!site) return { error: 'site not found' };
-    const host = indexnow.normalizeHost(site.url || site._rawUrl || '');
-    if (!host) return { error: 'This site has no usable URL to derive a host from.' };
-    const key = indexnow.keyFromSeed(body.seed || body.siteId || host);
-    return { key, host, keyFile: indexnow.keyFileContent(key), publishAt: 'https://' + host + '/' + key + '.txt' };
-  },
-
-  // Submit changed URLs to the IndexNow network. Host is derived from the site
-  // url; pass the key from /indexnow-key (and publish its key file first). Returns
-  // the submit result incl. keyMissing:true when the key file isn't published.
-  'POST /indexnow-submit': async (body) => {
-    if (!body.siteId) return { error: 'siteId required' };
-    if (!body.key) return { error: 'A key is required — call /indexnow-key first and publish its key file.' };
-    const site = await db.getSite(body.siteId).catch(() => null);
-    if (!site) return { error: 'site not found' };
-    const host = indexnow.normalizeHost(site.url || site._rawUrl || '');
-    if (!host) return { error: 'This site has no usable URL to derive a host from.' };
-    return indexnow.submit(host, body.key, body.urls || []);
   },
 
   // ── Content Engine — the unified content-opportunity "brain" ────────────────

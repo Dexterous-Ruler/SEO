@@ -258,7 +258,9 @@
     gscDisconnect(siteId) { return engine("/gsc-disconnect", { siteId }); },
     gscSnapshot(siteId, days) { return engine("/gsc-snapshot", { siteId, days }); },
     gscAnomalies(siteId, days) { return engine("/gsc-anomalies", { siteId, days: days || 90 }); },
-    gscSubmitUrls(siteId, urls) { return engine("/gsc-submit-urls", { siteId, urls }); },
+    // New pages → checked with Google, sent to Google + Bing (runs in the background; poll the status).
+    indexingRun(siteId) { return engine("/indexing-run", { siteId }); },
+    indexingStatus(siteId) { return engine("/indexing-status", { siteId }); },
     gscIndexHealth(siteId) { return engine("/gsc-index-health", { siteId }); },
     gscRankingDrops(siteId) { return engine("/gsc-ranking-drops", { siteId }); },
     // AEO / answer-engine optimisation (snippet-steal + answer blocks + readiness scoring)
@@ -278,9 +280,6 @@
     // notProvisioned until supabase/drift-baselines.sql is run; updateBaseline=true (re)captures.
     driftCheck(siteId, url, updateBaseline) { return engine("/drift-check", { siteId, url, updateBaseline: !!updateBaseline }); },
     driftSnapshot(url) { return engine("/drift-snapshot", { url }); },
-    // IndexNow — instant-index ping. Get a deterministic key + publish instruction, then submit URLs.
-    indexnowKey(siteId, seed) { return engine("/indexnow-key", { siteId, seed }); },
-    indexnowSubmit(siteId, key, urls) { return engine("/indexnow-submit", { siteId, key, urls }); },
     // De-AI a draft/block of text — strips robotic tells, returns { out, changes, changed }.
     contentHumanize(text) { return engine("/content-humanize", { text }); },
     contentScore(html, url) { return engine("/content-score", { html, url }); },

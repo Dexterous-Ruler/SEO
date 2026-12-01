@@ -58,6 +58,7 @@ export async function inspectUrls(sa, property, urls) {
       return {
         url, verdict: r.verdict, coverageState: r.coverageState,
         indexed, lastCrawl: r.lastCrawlTime || null, robotsState: r.robotsTxtState,
+        pageFetchState: r.pageFetchState || null, indexingState: r.indexingState || null,
         googleCanonical: r.googleCanonical, userCanonical: r.userCanonical,
       };
     } catch (e) { return { url, error: String(e.message || e) }; }

@@ -8,7 +8,7 @@
  *   (3) injects site-wide custom CSS; (4) inserts internal/external links into
  *   page content AND Elementor widgets (/insert-link). REST endpoints let the agent
  *   store schema/CSS and add links. Everything is reversible (clear the value/delete).
- * Version:     1.22.2
+ * Version:     1.23.0
  * Author:      wp-seo-agent
  *
  * INSTALL: copy to wp-content/mu-plugins/ (create the folder if it doesn't exist).
@@ -19,7 +19,7 @@ if (!defined('ABSPATH')) { exit; }
 
 class SEO_Agent_Optimize {
 
-    const VERSION = '1.22.2';   // single source of truth (keep in sync with the header above)
+    const VERSION = '1.23.0';   // single source of truth (keep in sync with the header above)
 
     /* Sentinel-owned SEO meta keys. Written by the agent via core REST post-meta
        (so they MUST be registered with show_in_rest), rendered into <head> by us
@@ -152,8 +152,16 @@ class SEO_Agent_Optimize {
         register_setting('general', 'seoagent_ai_robots', ['type' => 'string', 'show_in_rest' => false]);
     }
 
-    /* Serve /llms.txt from the stored option (parse_request hands us the WP obj). */
+    /* Serve /llms.txt from the stored option (parse_request hands us the WP obj), and the
+       IndexNow key file /<key>.txt once Sentinel has asked for a key (see /indexnow-key). */
     public function serve_llms_txt($wp) {
+        $ink = (string) get_option('seoagent_indexnow_key', '');
+        if ($ink !== '' && isset($wp->request) && $wp->request === $ink . '.txt') {
+            header('Content-Type: text/plain; charset=utf-8');
+            header('X-Robots-Tag: noindex');
+            echo $ink;
+            exit;
+        }
         if (isset($wp->request) && $wp->request === 'llms.txt') {
             $c = get_option('seoagent_llms_txt', '');
             if ($c !== '') {
@@ -896,6 +904,22 @@ class SEO_Agent_Optimize {
             },
         ]);
 
+        // IndexNow (Bing, Yandex, Seznam, Naver…): return this site's key, creating it on the
+        // first call. Search engines check the key at /<key>.txt (served by serve_llms_txt)
+        // before they accept the URLs Sentinel submits for this host.
+        register_rest_route('seoagent/v1', '/indexnow-key', [
+            'methods' => 'POST', 'permission_callback' => $permAdmin,
+            'callback' => function () {
+                $k = (string) get_option('seoagent_indexnow_key', '');
+                if (!preg_match('/^[a-f0-9]{32}$/', $k)) {
+                    $k = bin2hex(random_bytes(16));
+                    update_option('seoagent_indexnow_key', $k, false);
+                    $this->purge();
+                }
+                return ['ok' => true, 'key' => $k, 'keyLocation' => home_url('/' . $k . '.txt')];
+            },
+        ]);
+
         register_rest_route('seoagent/v1', '/optimize-selftest', [
             'methods'  => 'GET',
             'permission_callback' => $perm,
@@ -906,7 +930,7 @@ class SEO_Agent_Optimize {
                 $cbRaw = get_option('seoagent_consent_banner', '');
                 $cbCfg = ($cbRaw !== '' && $cbRaw !== false) ? json_decode((string) $cbRaw, true) : null;
                 $cbOn = is_array($cbCfg) && (($cbCfg['enabled'] ?? null) === true);
-                return ['ok' => true, 'features' => ['webp_on_the_fly', 'jsonld', 'custom_css', 'insert_link', 'page_text', 'refresh_block', 'repeater_widgets', 'entity_tolerant_insert', 'multi_anchor_targets', 'meta_render', 'geo_publish', 'ux_beacon', 'consent_banner', 'self_update', 'tracker_block'], 'version' => self::VERSION, 'seo_plugin_owns_head' => $this->seo_plugin_owns_head(), 'ux_beacon_armed' => $uxArmed, 'consent_banner_enabled' => $cbOn];
+                return ['ok' => true, 'features' => ['webp_on_the_fly', 'jsonld', 'custom_css', 'insert_link', 'page_text', 'refresh_block', 'repeater_widgets', 'entity_tolerant_insert', 'multi_anchor_targets', 'meta_render', 'geo_publish', 'ux_beacon', 'consent_banner', 'self_update', 'tracker_block', 'indexnow'], 'version' => self::VERSION, 'seo_plugin_owns_head' => $this->seo_plugin_owns_head(), 'ux_beacon_armed' => $uxArmed, 'consent_banner_enabled' => $cbOn];
             },
         ]);
 
