@@ -10,16 +10,10 @@
 // ===========================================================================
 import { config as dotenvConfig } from 'dotenv';
 import { nicheContext } from './prompts.js';
+import { MODEL, modelFields, anthropicHeaders } from './claude.js';
 dotenvConfig({ override: true });
 
 const API = 'https://api.anthropic.com/v1/messages';
-const MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-4-5-20250929';
-
-function key() {
-  const k = process.env.ANTHROPIC_API_KEY;
-  if (!k) throw new Error('ANTHROPIC_API_KEY not set');
-  return k;
-}
 
 // ---- Supabase (PostgREST, graceful) ---------------------------------------
 // GEO citation snapshots are a time-series of each tracking pass. They live in
@@ -56,17 +50,17 @@ async function askWithSearch(promptText, timeoutMs = 26000, market = null) {
     const bodyObj = {
       model: MODEL,
       max_tokens: 1024,
+      ...modelFields(MODEL),
       tools: [tool],
       messages: [{ role: 'user', content: promptText }],
     };
-    if (market && market.scope) bodyObj.system = market.scope;   // answer for this country's audience
+    // Sonnet 5.5 without thinking often answers from memory and never searches, which would measure
+    // nothing: the point is which sites a web-grounded AI assistant cites. Then the country scope.
+    const searchFirst = 'Answer the way an AI search assistant does: search the web first and base your answer on the sources you find.';
+    bodyObj.system = market && market.scope ? `${searchFirst}\n\n${market.scope}` : searchFirst;
     res = await fetch(API, {
       method: 'POST',
-      headers: {
-        'x-api-key': key(),
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json',
-      },
+      headers: anthropicHeaders(MODEL),
       body: JSON.stringify(bodyObj),
       signal: ctrl.signal,
     });
@@ -218,9 +212,9 @@ export async function suggestPrompts({ siteName, niche, sampleTitles = [], exclu
     : '';
   const res = await fetch(API, {
     method: 'POST',
-    headers: { 'x-api-key': key(), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    headers: anthropicHeaders(MODEL),
     body: JSON.stringify({
-      model: MODEL, max_tokens: 1200,
+      model: MODEL, max_tokens: 1200, ...modelFields(MODEL),
       messages: [{
         role: 'user',
         content: `You are generating buyer-intent questions to measure how often AI assistants cite a specific website.\n\nSite: "${siteName}"${niche ? ` — stated niche: ${niche}` : ''}\n${topicBlock}${contextBlock}${countryLine}\n\nGenerate 18 realistic buyer-intent questions a potential CUSTOMER of THIS site would ask ChatGPT or Perplexity. Mix informational, commercial, and comparison intent.\n\nCRITICAL RULES:\n- Base every question ONLY on what this specific site/product actually does (per the page titles above). Do NOT infer the product category from the brand name alone, and never invent an unrelated industry.\n- Write them the way a real person would search — natural questions, NOT stuffed with the brand/domain name (most should not mention the brand at all).${excludeBlock}\n\nReturn ONLY a JSON array of objects: [{"prompt":"...","intent":"informational|commercial|comparison"}]. No markdown.`,
@@ -281,9 +275,9 @@ export async function summarizeForLlms({ siteName, tagline, pages = [] }) {
   try {
     const res = await fetch(API, {
       method: 'POST',
-      headers: { 'x-api-key': key(), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      headers: anthropicHeaders(MODEL),
       body: JSON.stringify({
-        model: MODEL, max_tokens: 900,
+        model: MODEL, max_tokens: 900, ...modelFields(MODEL),
         messages: [{
           role: 'user',
           content: `Write content for an llms.txt file (a file that helps AI assistants understand and cite a website).\nSite name: "${siteName}"${tagline ? `\nTagline: "${tagline}"` : ''}\nReal page titles from the site:\n${titles.map((t) => '- ' + t).join('\n')}\n\nBased STRICTLY on the above (do not invent facts or features), return ONLY JSON:\n{"summary":"1-2 plain factual sentences: what this site/product actually does and who it's for — no marketing fluff","pages":[{"title":"<exact title from the list>","note":"<a concise description of that page, max 10 words>"}]}\nInclude one entry for each page title listed. No markdown, JSON only.`,

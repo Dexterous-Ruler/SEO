@@ -24,15 +24,9 @@ import { discoverUrls } from '../src/lib/crawler.js';
 import { marketFor, marketLabelFromText } from './market.js';
 
 const API = 'https://api.anthropic.com/v1/messages';
-const MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-4-5-20250929';
+const { MODEL, modelFields, anthropicHeaders } = claudeMod;
 const SB = process.env.SUPABASE_URL;
 const SRV = process.env.SUPABASE_SERVICE_ROLE;
-
-function key() {
-  const k = process.env.ANTHROPIC_API_KEY;
-  if (!k) throw new Error('ANTHROPIC_API_KEY not set');
-  return k;
-}
 
 // Resilient Anthropic call: bounded by a timeout (so a stuck upstream can't hang
 // the request until a proxy kills it → "Failed to fetch") and retried on the
@@ -48,8 +42,8 @@ async function anthropicFetch(payload, { stream = false, timeoutMs = 90000, retr
     try {
       const res = await fetch(API, {
         method: 'POST',
-        headers: { 'x-api-key': key(), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-        body: JSON.stringify(stream ? { ...payload, stream: true } : payload),
+        headers: anthropicHeaders(payload.model),
+        body: JSON.stringify({ ...payload, temperature: undefined, ...modelFields(payload.model, payload.temperature), ...(stream ? { stream: true } : {}) }),
         signal: ctrl.signal,
       });
       clearTimeout(timer);
@@ -857,7 +851,9 @@ export async function chat({ messages = [], userText, images = [], siteId, siteC
       // returning a silently truncated reply the UI would present as complete.
       const reply = data.stop_reason === 'max_tokens'
         ? textOut + '\n\n_[Reply hit the length limit and was cut off — ask me to continue.]_'
-        : textOut;
+        : data.stop_reason === 'refusal'
+          ? textOut + '\n\n_[Claude declined to answer this request — try rephrasing it.]_'
+          : textOut;
       return { reply, messages: convo, toolsUsed: convo.flatMap((m) => Array.isArray(m.content) ? m.content.filter((b) => b.type === 'tool_use').map((b) => b.name) : []) };
     }
 
@@ -939,13 +935,19 @@ export async function chatStream({ messages = [], userText, images = [], siteId,
           throw new Error('Claude stream error: ' + (ev.error?.message || ev.error?.type || 'unknown'));
         }
         if (ev.type === 'content_block_start') {
-          blocks[ev.index] = ev.content_block.type === 'tool_use'
-            ? { type: 'tool_use', id: ev.content_block.id, name: ev.content_block.name, input: {}, _json: '' }
-            : { type: 'text', text: '' };
+          // Sonnet 5.5 also sends `thinking` blocks (its notes between tool calls) and, after a
+          // safety fallback, a `fallback` block: keep every non-text block as sent so it goes
+          // back unchanged (turning them into empty text blocks makes the next request a 400).
+          const cb = ev.content_block;
+          blocks[ev.index] = cb.type === 'tool_use' ? { type: 'tool_use', id: cb.id, name: cb.name, input: {}, _json: '' }
+            : cb.type === 'text' ? { type: 'text', text: '' }
+            : { ...cb };
         } else if (ev.type === 'content_block_delta') {
           const b = blocks[ev.index]; if (!b) continue;
           if (ev.delta.type === 'text_delta') { b.text += ev.delta.text; if (onText) onText(ev.delta.text); }
           else if (ev.delta.type === 'input_json_delta') { b._json += ev.delta.partial_json; }
+          else if (ev.delta.type === 'thinking_delta') { b.thinking = (b.thinking || '') + ev.delta.thinking; }
+          else if (ev.delta.type === 'signature_delta') { b.signature = (b.signature || '') + ev.delta.signature; }
         } else if (ev.type === 'message_delta' && ev.delta && ev.delta.stop_reason) {
           stopReason = ev.delta.stop_reason;
         }
@@ -953,12 +955,19 @@ export async function chatStream({ messages = [], userText, images = [], siteId,
     }
     // finalize tool inputs
     for (const b of blocks) { if (b && b.type === 'tool_use') { try { b.input = b._json ? JSON.parse(b._json) : {}; } catch { b.input = {}; } delete b._json; } }
-    convo.push({ role: 'assistant', content: blocks });
+    // A `fallback` block means another model took over mid-reply after a safety decline: the
+    // declined part's thinking and tool calls before it must not be sent back, or run.
+    const fb = blocks.map((b) => b && b.type).lastIndexOf('fallback');
+    const kept = blocks.filter((b, i) => b && (i > fb || !['thinking', 'redacted_thinking', 'tool_use'].includes(b.type)));
+    convo.push({ role: 'assistant', content: kept });
 
-    const toolUses = blocks.filter((b) => b && b.type === 'tool_use');
+    const toolUses = kept.filter((b) => b.type === 'tool_use');
     if (stopReason !== 'tool_use' || toolUses.length === 0) {
-      let reply = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('');
-      if (stopReason === null && toolUses.length === 0) {
+      let reply = kept.filter((b) => b.type === 'text').map((b) => b.text).join('');
+      if (stopReason === 'refusal') {
+        const note = '\n\n_[Claude declined to answer this request — try rephrasing it.]_';
+        if (onText) onText(note); reply += note;
+      } else if (stopReason === null && toolUses.length === 0) {
         // Stream ended with NO stop_reason and no tool calls → it was cut/aborted
         // mid-flight (not a clean finish). Don't present it as a complete answer.
         if (!reply) throw new Error('Claude stream ended with no content — please retry.');

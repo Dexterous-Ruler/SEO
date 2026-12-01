@@ -48,7 +48,7 @@ connect the GitHub repo, which is simpler.)*
 **Optional:**
 | Var | Default | Notes |
 |---|---|---|
-| `CLAUDE_MODEL` | `claude-sonnet-4-5-20250929` | override the Claude model |
+| `CLAUDE_MODEL` | `claude-sonnet-5-5` | override the Claude model (Sonnet 4.5 was retired on 30 Nov 2026 and is ignored) |
 | `DRY_RUN` | `true` | keep **true** until you intend live WordPress writes |
 
 > `PORT` is provided by Koyeb automatically — do **not** set it.

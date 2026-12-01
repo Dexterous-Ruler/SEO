@@ -14,7 +14,31 @@ config({ override: true });
 import { limiters, breakers } from './infra.js';
 
 const API = 'https://api.anthropic.com/v1/messages';
-const MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-4-5-20250929';
+// Claude Sonnet 4.5 (claude-sonnet-4-5-20250929, once the documented CLAUDE_MODEL value) was
+// retired by Anthropic on 2026-11-30 and now returns 404, so an env var still naming it is ignored.
+const ENV_MODEL = process.env.CLAUDE_MODEL;
+export const MODEL = ENV_MODEL && !/^claude-sonnet-4-5/.test(ENV_MODEL) ? ENV_MODEL : 'claude-sonnet-5-5';
+
+// Request fields that depend on the model. Every call in this app was written for Sonnet 4.5,
+// which did not think before answering, so max_tokens is sized for the answer alone. Sonnet 5.5
+// thinks unless told not to ('between_tools' = no extended thinking), and models from Opus 4.7 on
+// reject a temperature (400); the older models still offered in Admin keep theirs. On Sonnet 5.5 a
+// safety decline is retried on another model inside the same call (server-side fallback, beta).
+export function modelFields(model, temperature) {
+  const f = {};
+  if (temperature != null && /^claude-(sonnet-4|haiku-4|opus-4-[56])/.test(model)) f.temperature = temperature;
+  if (model === 'claude-sonnet-5-5') {
+    f.thinking = { type: 'between_tools' };
+    f.output_config = { effort: 'high' };
+    f.fallbacks = 'default';
+  }
+  return f;
+}
+export function anthropicHeaders(model) {
+  const h = { 'x-api-key': key(), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' };
+  if (model === 'claude-sonnet-5-5') h['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+  return h;
+}
 
 // Allow an explicit key (e.g. fetched from a Supabase secret in edge fns).
 let RUNTIME_KEY = null;
@@ -54,7 +78,7 @@ async function _anthropicPost(payload, { timeoutMs = 60000, retries = 2, deadlin
     try {
       const res = await fetch(API, {
         method: 'POST',
-        headers: { 'x-api-key': key(), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+        headers: anthropicHeaders(payload.model),
         body: JSON.stringify(payload),
         signal: ctrl.signal,
       });
@@ -93,9 +117,10 @@ export async function complete({ system, messages, maxTokens = 1024, temperature
   const budget = {};
   if (timeoutMs) budget.timeoutMs = timeoutMs;
   if (deadlineMs) budget.deadlineMs = deadlineMs;
-  const res = await anthropicPost({ model: m, max_tokens: maxTokens, temperature: t, system, messages }, budget);
+  const res = await anthropicPost({ model: m, max_tokens: maxTokens, ...modelFields(m, t), system, messages }, budget);
   const data = await res.json();
   if (!res.ok) throw new Error(`Claude ${res.status}: ${data.error?.message || JSON.stringify(data).slice(0, 200)}`);
+  if (data.stop_reason === 'refusal') throw new Error(`Claude declined this request${data.stop_details?.category ? ` (${data.stop_details.category})` : ''}`);
   return (data.content || []).map((b) => b.text || '').join('').trim();
 }
 

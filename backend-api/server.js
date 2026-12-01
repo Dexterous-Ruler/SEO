@@ -2128,7 +2128,7 @@ const routes = {
     const killSwitch = await killSwitchOn().catch(() => false);
     return {
       integrations: {
-        claude: { configured: !!process.env.ANTHROPIC_API_KEY, label: 'Anthropic Claude', detail: process.env.CLAUDE_MODEL || 'claude-sonnet-4-5' },
+        claude: { configured: !!process.env.ANTHROPIC_API_KEY, label: 'Anthropic Claude', detail: claude.MODEL },
         dataforseo: { configured: semrush.hasKey(), label: 'DataForSEO (keywords)', detail: dfsBalance != null ? `$${(dfsBalance / 100).toFixed(2)} balance` : 'pay-as-you-go' },
         perplexity: { configured: r.perplexity, label: 'Perplexity (research)', detail: 'web-grounded answers' },
         tavily: { configured: r.tavily, label: 'Tavily (retrieval)', detail: 'source search/extract' },
@@ -2136,7 +2136,7 @@ const routes = {
         supabase: { configured: !!(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE), label: 'Supabase', detail: 'data + secrets' },
       },
       prompts: prompts.status(),
-      server: { version: '2.0', uptimeSec: Math.round(process.uptime()), node: process.version, model: process.env.CLAUDE_MODEL || 'claude-sonnet-4-5-20250929', killSwitch, writesPaused: killSwitch },
+      server: { version: '2.0', uptimeSec: Math.round(process.uptime()), node: process.version, model: claude.MODEL, killSwitch, writesPaused: killSwitch },
       country: scopeMarket.country,
       scope: `${scopeMarket.country}${scopeMarket.db === 'uk' ? ' (UK-only)' : ''}`,
     };
